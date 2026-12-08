@@ -5,19 +5,27 @@ import { startTracking } from "./tracking.ts";
 export async function trackPiSession({
   root,
   sessionId,
+  sessionFile,
   sourceFile,
   appendEntry,
   revalidateSession,
 }: {
   root: string;
   sessionId: string;
+  sessionFile?: string;
   sourceFile: string;
   appendEntry(type: string, data: unknown): void;
   revalidateSession(): boolean;
 }): Promise<boolean> {
   try {
     return await startTracking(
-      createTrackingStorage({ root, sessionId, sourceFile, appendEntry }),
+      createTrackingStorage({
+        root,
+        sessionId,
+        sourceFile,
+        sessionFile,
+        appendEntry,
+      }),
       sessionId,
       revalidateSession,
     );

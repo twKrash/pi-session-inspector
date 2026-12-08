@@ -393,10 +393,11 @@ test("replays a versioned external source without exposing its path", async () =
 });
 
 test("recovers a long external locator written by tracking storage", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-history-"));
+  const parent = await mkdtemp(join(tmpdir(), "inspector-history-"));
+  const root = join(parent, "inspector");
   try {
     const directory = join(
-      root,
+      parent,
       ...Array.from({ length: 10 }, () => "a".repeat(110)),
     );
     await mkdir(directory, { recursive: true });
@@ -428,7 +429,7 @@ test("recovers a long external locator written by tracking storage", async () =>
     });
     assert.equal(restarted.sessions[0]?.availability, "available");
   } finally {
-    await rm(root, { force: true, recursive: true });
+    await rm(parent, { force: true, recursive: true });
   }
 });
 

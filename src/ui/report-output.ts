@@ -306,20 +306,30 @@ async function isProtectedReportPath(
     if (isMissingPath(error)) return false;
     throw error;
   }
+  const target = join(parent, basename(destination));
   for (const source of sources) {
-    try {
-      if ((await realpath(source)) === join(parent, basename(destination)))
-        return true;
-      if (
-        basename(source) === basename(destination) &&
-        (await realpath(dirname(source))) === parent
-      )
-        return true;
-    } catch (error) {
-      if (!isMissingPath(error)) throw error;
-    }
+    // Each route is judged alone: a source that does not exist yet still
+    // aliases the destination through its resolved parent directory.
+    if (await resolvesTo(() => realpath(source), target)) return true;
+    if (
+      basename(source) === basename(destination) &&
+      (await resolvesTo(() => realpath(dirname(source)), parent))
+    )
+      return true;
   }
   return false;
+}
+
+async function resolvesTo(
+  resolveRoute: () => Promise<string>,
+  expected: string,
+): Promise<boolean> {
+  try {
+    return (await resolveRoute()) === expected;
+  } catch (error) {
+    if (isMissingPath(error)) return false;
+    throw error;
+  }
 }
 
 async function readGeneratedOutputs(

@@ -142,6 +142,18 @@ function isContained(relativePath: string): boolean {
   );
 }
 
+/** The session id in a regular file's bounded Pi header, or undefined for any other file. */
+export async function readSessionHeaderId(
+  path: string,
+): Promise<string | undefined> {
+  const info = await lstat(path);
+  if (!info.isFile()) return undefined;
+  const line = await readBoundedHeader(path, info);
+  if (line === undefined) return undefined;
+  const header = validateHeader(line, undefined);
+  return header.state === "known" ? header.id : undefined;
+}
+
 async function readBoundedHeader(
   candidatePath: string,
   checkedInfo: Awaited<ReturnType<typeof lstat>>,

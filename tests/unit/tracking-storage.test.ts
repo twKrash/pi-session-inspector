@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  access,
   link,
   mkdir,
   mkdtemp,
@@ -82,9 +83,10 @@ test("persists pending metadata, appends one namespaced marker, then atomically 
 });
 
 test("stores a Pi-supplied external path in a versioned private manifest", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-tracking-"));
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-"));
   try {
-    const sourceFile = join(root, "external", "session.jsonl");
+    const root = join(parent, "inspector");
+    const sourceFile = join(parent, "external", "session.jsonl");
     const storage = createTrackingStorage({
       root,
       sessionId: "session-1",
@@ -105,7 +107,7 @@ test("stores a Pi-supplied external path in a versioned private manifest", async
       state: "tracking",
     });
   } finally {
-    await rm(root, { force: true, recursive: true });
+    await rm(parent, { force: true, recursive: true });
   }
 });
 
@@ -176,12 +178,102 @@ test("refuses a Pi source that is, or aliases, its own tracking manifest", async
   }
 });
 
-test("never writes through a pending-manifest leaf alias of a Pi source", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-tracking-leaf-"));
+test("refuses a Pi source anywhere inside Inspector storage, before any marker", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-owned-"));
   try {
+    const root = join(parent, "inspector");
+    const directory = join(root, "sessions", "s1");
+    await mkdir(join(root, "sessions", "s2"), { recursive: true });
+    await mkdir(directory, { recursive: true });
+    await symlink(root, join(parent, "alias"));
+    await symlink(
+      join(directory, "inventory.json"),
+      join(parent, "leaf-link.json"),
+    );
+    const sources = [
+      join(directory, "inventory.json"),
+      join(root, "sessions", "s2", "meta.json"),
+      join(root, "wal", "checkpoint.json"),
+      join(parent, "alias", "sessions", "s1", "inventory.json"),
+      join(parent, "leaf-link.json"),
+    ];
+    await writeFile(sources[0] ?? "", "pi-data");
+    for (const source of sources) {
+      const storage = createTrackingStorage({
+        root,
+        sessionId: "s1",
+        sourceFile: source,
+        appendEntry: () => assert.fail("no marker on refusal"),
+      });
+      await assert.rejects(storage.writePending("s1"), TypeError, source);
+      await assert.rejects(storage.promote("s1"), TypeError, source);
+    }
+    assert.equal(await readFile(sources[0] ?? "", "utf8"), "pi-data");
+    const outside = join(parent, "outside", "pi.jsonl");
+    await mkdir(join(parent, "outside"));
+    await createTrackingStorage({
+      root,
+      sessionId: "s1",
+      sourceFile: outside,
+      appendEntry: () => undefined,
+    }).writePending("s1");
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("refuses a Pi session file inside Inspector storage even when only its basename is recorded", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-base-"));
+  try {
+    const root = join(parent, "inspector");
+    const directory = join(root, "debug");
+    await mkdir(directory, { recursive: true });
+    const sessionFile = join(directory, "s1.jsonl");
+    await writeFile(sessionFile, "pi-data");
+    const storage = createTrackingStorage({
+      root,
+      sessionId: "s1",
+      sourceFile: "s1.jsonl",
+      sessionFile,
+      appendEntry: () => assert.fail("no marker on refusal"),
+    });
+    await assert.rejects(storage.writePending("s1"), TypeError);
+    await assert.rejects(
+      access(join(root, "sessions", "s1", "meta.json.pending")),
+    );
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("refuses a source reached through an alias into the root with missing intermediate directories", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-miss-"));
+  try {
+    const root = join(parent, "inspector");
+    await mkdir(root, { recursive: true });
+    await symlink(root, join(parent, "alias"));
+    const storage = createTrackingStorage({
+      root,
+      sessionId: "s2",
+      sourceFile: join(parent, "alias", "debug", "deeper", "s2.jsonl"),
+      appendEntry: () => assert.fail("no marker on refusal"),
+    });
+    await assert.rejects(storage.writePending("s2"), TypeError);
+    await assert.rejects(
+      access(join(root, "sessions", "s2", "meta.json.pending")),
+    );
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("never writes through a pending-manifest leaf alias of a Pi source", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-leaf-"));
+  try {
+    const root = join(parent, "inspector");
     const directory = join(root, "sessions", "s1");
     await mkdir(directory, { recursive: true });
-    const source = join(root, "pi.jsonl");
+    const source = join(parent, "pi.jsonl");
     for (const alias of [symlink, link]) {
       await writeFile(source, "pi-data");
       await rm(join(directory, "meta.json.pending"), { force: true });
@@ -195,13 +287,14 @@ test("never writes through a pending-manifest leaf alias of a Pi source", async 
       assert.equal(await readFile(source, "utf8"), "pi-data");
     }
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(parent, { recursive: true, force: true });
   }
 });
 
 test("refuses a missing manifest-named source, including one created before promotion", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-tracking-missing-"));
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-missing-"));
   try {
+    const root = join(parent, "inspector");
     const directory = join(root, "sessions", "s1");
     await mkdir(directory, { recursive: true });
     const source = join(directory, "meta.json");
@@ -215,8 +308,8 @@ test("refuses a missing manifest-named source, including one created before prom
       TypeError,
     );
     // A source that only becomes the manifest once the marker append fills it in.
-    await mkdir(join(root, "pi"), { recursive: true });
-    const dangling = join(root, "pi", "x.jsonl");
+    await mkdir(join(parent, "pi"), { recursive: true });
+    const dangling = join(parent, "pi", "x.jsonl");
     await symlink(join(directory, "meta.json"), dangling);
     const storage = createTrackingStorage({
       root,
@@ -232,7 +325,7 @@ test("refuses a missing manifest-named source, including one created before prom
       "pi-data",
     );
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(parent, { recursive: true, force: true });
   }
 });
 

@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -78,6 +85,50 @@ test("marks pathless legacy manifests as incomplete", async () => {
       await protectedSessionSources(root, "/pi/sessions", "/current.json"),
       { paths: ["/current.json"], complete: false },
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("trusts a basename manifest only when the current Pi directory holds that session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-sources-"));
+  try {
+    const pi = join(root, "pi");
+    await mkdir(pi);
+    const header = (id: string) =>
+      `${JSON.stringify({ type: "session", version: 3, id })}\n`;
+    await writeFile(join(pi, "one.jsonl"), header("one"));
+    await writeFile(join(pi, "two.jsonl"), header("someone-else"));
+    await writeFile(join(pi, "target.json"), header("four"));
+    await symlink(join(pi, "target.json"), join(pi, "four.jsonl"));
+    await writeFile(join(pi, "five.jsonl"), header("five"));
+    await chmod(join(pi, "five.jsonl"), 0o000);
+    const cases = [
+      ["one", "one.jsonl", true],
+      ["two", "two.jsonl", false],
+      ["three", "three.jsonl", false],
+      ["four", "four.jsonl", false],
+      // Unreadable by the owner; root can read it, so only non-root is judged.
+      ["five", "five.jsonl", process.getuid?.() === 0],
+    ] as const;
+    for (const [id, file, trusted] of cases) {
+      const stored = join(root, "stored", id);
+      await mkdir(join(stored, "sessions", id), { recursive: true });
+      await writeFile(
+        join(stored, "sessions", id, "meta.json"),
+        JSON.stringify({
+          schemaVersion: 2,
+          sessionId: id,
+          sourceFile: file,
+          state: "tracking",
+        }),
+      );
+      assert.deepEqual(
+        await protectedSessionSources(stored, pi, undefined),
+        { paths: [join(pi, file)], complete: trusted },
+        id,
+      );
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

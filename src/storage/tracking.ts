@@ -7,6 +7,9 @@ import {
   join,
   normalize,
   parse,
+  relative,
+  resolve,
+  sep,
 } from "node:path";
 
 import { isSafeSessionId } from "../core/session-id.ts";
@@ -112,36 +115,52 @@ function validateSourceFile(sourceFile: string): void {
 }
 
 /**
- * A Pi source that is, or aliases, a manifest destination would be replaced by
- * tracking itself. The check covers a source that does not exist yet (by its
- * resolved parent plus basename) and runs again before promotion, because the
- * marker append can create the source in between.
+ * Everything under the Inspector root is Inspector-owned and rewritten by
+ * automatic writers (manifests, inventory snapshot, WAL, report cache), so a
+ * Pi source inside it could be replaced. Each location is judged lexically and
+ * by its resolved form, where a missing tail is resolved through its nearest
+ * existing ancestor so an alias into the root is caught before the source
+ * exists. It runs again before promotion, because the marker append can
+ * create the source in between.
  */
-async function refuseSourceAliasingManifest(
-  sourceFile: string,
-  sessionDirectory: string,
+async function refuseSourceInsideInspectorRoot(
+  locations: readonly string[],
+  root: string,
 ): Promise<void> {
-  if (!isAbsolute(sourceFile)) return;
-  const directory = await realpath(sessionDirectory);
-  const candidates: string[] = [];
-  for (const read of [
-    () => realpath(sourceFile),
-    async () => join(await realpath(dirname(sourceFile)), basename(sourceFile)),
-  ]) {
-    try {
-      candidates.push(await read());
-    } catch {
-      // A missing path cannot alias a manifest by that route.
-    }
-  }
-  if (
-    candidates.some((candidate) =>
-      ["meta.json", "meta.json.pending"].some(
-        (name) => candidate === join(directory, name),
-      ),
+  const roots = [resolve(root), await realpath(root)];
+  for (const location of locations) {
+    if (!isAbsolute(location)) continue;
+    const candidates = [
+      location,
+      await resolveThroughExistingAncestor(location),
+    ];
+    if (
+      roots.some((directory) =>
+        candidates.some((candidate) => isInside(directory, candidate)),
+      )
     )
-  )
-    throw new TypeError("sourceFile aliases an Inspector tracking manifest");
+      throw new TypeError("sourceFile is inside Inspector storage");
+  }
+}
+
+async function resolveThroughExistingAncestor(path: string): Promise<string> {
+  try {
+    return await realpath(path);
+  } catch {
+    const parent = dirname(path);
+    if (parent === path) return path;
+    return join(await resolveThroughExistingAncestor(parent), basename(path));
+  }
+}
+
+function isInside(directory: string, path: string): boolean {
+  const relation = relative(directory, path);
+  return (
+    relation === "" ||
+    (relation !== ".." &&
+      !relation.startsWith(`..${sep}`) &&
+      !isAbsolute(relation))
+  );
 }
 
 /** Creates Inspector-owned metadata storage for one Pi session. */
@@ -149,11 +168,14 @@ export function createTrackingStorage({
   root,
   sessionId,
   sourceFile,
+  sessionFile,
   appendEntry,
 }: {
   root: string;
   sessionId: string;
   sourceFile: string;
+  /** The absolute file Pi opened; `sourceFile` may record only its basename. */
+  sessionFile?: string;
   appendEntry(type: string, data: unknown): void;
 }): TrackingStorage {
   const { sessionDirectory, pendingPath, metadataPath } = trackingMetadataPaths(
@@ -161,6 +183,8 @@ export function createTrackingStorage({
     sessionId,
   );
   validateSourceFile(sourceFile);
+  const owned =
+    sessionFile === undefined ? [sourceFile] : [sourceFile, sessionFile];
   const metadata = `${JSON.stringify({
     schemaVersion: isTrackingSourceFile(sourceFile) ? 2 : 3,
     sessionId,
@@ -179,7 +203,7 @@ export function createTrackingStorage({
     async writePending(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
       await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
-      await refuseSourceAliasingManifest(sourceFile, sessionDirectory);
+      await refuseSourceInsideInspectorRoot(owned, root);
       // Rename replaces the pending entry itself, so a symlink or hard link
       // there can never redirect the write onto a Pi session file.
       const temporary = `${pendingPath}.${process.pid}.${randomUUID()}.tmp`;
@@ -200,7 +224,7 @@ export function createTrackingStorage({
     },
     async promote(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
-      await refuseSourceAliasingManifest(sourceFile, sessionDirectory);
+      await refuseSourceInsideInspectorRoot(owned, root);
       await rename(pendingPath, metadataPath);
     },
   };

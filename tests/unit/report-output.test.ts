@@ -185,6 +185,34 @@ test("refuses an export to a protected session source, including aliases", async
   }
 });
 
+test("refuses an export onto a not-yet-created session source reached through a directory alias", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const actual = join(root, "actual");
+    const alias = join(root, "alias");
+    await mkdir(actual);
+    await symlink(actual, alias);
+    for (const [source, output] of [
+      [join(alias, "missing.json"), join(actual, "missing.json")],
+      [join(actual, "missing.json"), join(alias, "missing.json")],
+    ] as const) {
+      assert.equal(
+        await writeReportOutput({
+          path: output,
+          content: "report",
+          cacheDirectory: join(root, "reports"),
+          explicit: true,
+          protectedSources: [source],
+        }),
+        undefined,
+      );
+      await assert.rejects(access(join(actual, "missing.json")));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("protects the target of a leaf-symlink session source", async () => {
   const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
   try {
