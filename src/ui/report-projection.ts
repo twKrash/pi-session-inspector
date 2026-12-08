@@ -36,7 +36,8 @@ type CompositionKey =
   | "generations"
   | "toolResults"
   | "compactions"
-  | "branchSummaries";
+  | "branchSummaries"
+  | "recordedUsage";
 export type CompositionView = {
   available: boolean;
   parts: Array<{
@@ -201,7 +202,7 @@ export type HistoryEntryView = {
   view?: SessionReportView;
 };
 
-const COMPOSITION_KEYS: readonly CompositionKey[] = [
+const COMPOSITION_KEYS: readonly Exclude<CompositionKey, "recordedUsage">[] = [
   "generations",
   "toolResults",
   "compactions",
@@ -416,15 +417,20 @@ function compositionView(report: SessionReport): CompositionView {
   if (usage === undefined || composition === undefined) {
     return { available: false, parts: [], reconciles: false };
   }
-  const parts = COMPOSITION_KEYS.map((key) => {
-    const part = composition[key];
-    return {
-      key,
-      totalTokens: part.totalTokens,
-      cost: part.cost,
-      confidence: "native" as const,
-    };
-  });
+  const parts: CompositionView["parts"] = COMPOSITION_KEYS.map((key) => ({
+    key,
+    totalTokens: composition[key].totalTokens,
+    cost: composition[key].cost,
+    confidence: "native" as const,
+  }));
+  if (composition.recordedUsage !== undefined) {
+    parts.push({
+      key: "recordedUsage",
+      totalTokens: composition.recordedUsage.totalTokens,
+      cost: composition.recordedUsage.cost,
+      confidence: "native",
+    });
+  }
   const total = {
     totalTokens: usage.totalTokens,
     cost: usage.cost,
@@ -442,9 +448,7 @@ function compositionView(report: SessionReport): CompositionView {
 /** Shared model summary plus the per-model token split derived from generations. */
 function modelRows(report: SessionReport): ModelRow[] {
   const rows = new Map<string, ModelRow>();
-  const base =
-    report.models.length > 0 ? report.models : groupGenerations(report);
-  for (const model of base) {
+  for (const model of report.models) {
     const key = `${model.provider}\u0000${model.model}`;
     rows.set(key, {
       provider: model.provider,
@@ -454,35 +458,21 @@ function modelRows(report: SessionReport): ModelRow[] {
       cost: model.cost,
     });
   }
-  for (const generation of report.generations) {
-    const key = `${generation.provider}\u0000${generation.model}`;
-    const row = rows.get(key);
-    if (row !== undefined) addOptionalTokens(row, generation.usage);
+  if (
+    report.usageComposition !== undefined &&
+    report.usageComposition.recordedUsage === undefined
+  ) {
+    for (const generation of report.generations) {
+      const key = `${generation.provider}\u0000${generation.model}`;
+      const row = rows.get(key);
+      if (row !== undefined) addOptionalTokens(row, generation.usage);
+    }
   }
   return [...rows.values()].sort(
     (left, right) =>
       left.provider.localeCompare(right.provider) ||
       left.model.localeCompare(right.model),
   );
-}
-
-function groupGenerations(report: SessionReport): SessionReport["models"] {
-  const rows = new Map<string, SessionReport["models"][number]>();
-  for (const generation of report.generations) {
-    const key = `${generation.provider}\u0000${generation.model}`;
-    const row = rows.get(key) ?? {
-      provider: generation.provider,
-      model: generation.model,
-      generations: 0,
-      totalTokens: 0,
-      cost: 0,
-    };
-    row.generations += 1;
-    row.totalTokens += generation.usage.totalTokens;
-    row.cost = roundCost(row.cost + generation.usage.cost);
-    rows.set(key, row);
-  }
-  return [...rows.values()];
 }
 
 function addOptionalTokens(row: ModelRow, usage: SafeUsage): void {

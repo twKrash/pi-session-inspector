@@ -667,19 +667,43 @@ export function toSessionReport(
   );
   const inventory = projectedEvidence.inventory;
   const models = new Map<string, ModelSummary>();
-  for (const generation of generations) {
-    const key = `${generation.provider}\u0000${generation.model}`;
+  const overflowedModels = new Set<string>();
+  const addModel = (
+    provider: string,
+    model: string,
+    usage: Usage,
+    generations: number,
+  ) => {
+    const key = `${provider}\u0000${model}`;
+    if (overflowedModels.has(key)) return;
     const current = models.get(key) ?? {
-      provider: generation.provider,
-      model: generation.model,
+      provider,
+      model,
       generations: 0,
       totalTokens: 0,
       cost: 0,
     };
-    current.generations++;
-    current.totalTokens += generation.usage.totalTokens;
-    current.cost = roundCost(current.cost + generation.usage.cost);
+    current.generations += generations;
+    current.totalTokens += usage.totalTokens;
+    current.cost = roundCost(current.cost + usage.cost);
+    if (
+      !Number.isSafeInteger(current.totalTokens) ||
+      !Number.isFinite(current.cost) ||
+      current.cost > Number.MAX_SAFE_INTEGER
+    ) {
+      overflowedModels.add(key);
+      models.delete(key);
+      return;
+    }
     models.set(key, current);
+  };
+  for (const generation of generations) {
+    addModel(generation.provider, generation.model, generation.usage, 1);
+  }
+  for (const recorded of source.recordedUsage ?? []) {
+    if (recorded.usage !== undefined) {
+      addModel(recorded.provider, recorded.model, recorded.usage, 0);
+    }
   }
   const tools = sourceTools.map((tool) => {
     const durationMs = projectedEvidence.duration.tools.get(tool.id);

@@ -5,7 +5,8 @@
       "src/**/*.ts",
       "tests/**/*.ts",
       "benchmark/**/*.ts",
-      "scripts/**/*.ts"
+      "scripts/**/*.ts",
+      "!!**/.worktrees"
     ]
   },
   "formatter": {

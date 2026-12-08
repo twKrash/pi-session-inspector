@@ -26,6 +26,7 @@ export type DailyRow = {
     toolResults: SafeUsage;
     compactions: SafeUsage;
     branchSummaries: SafeUsage;
+    recordedUsage?: SafeUsage;
   };
 } & OptionalUsageFields &
   Pick<Usage, "costProvenance"> &
@@ -43,6 +44,7 @@ const COMPOSITION_PARTS = [
   "toolResults",
   "compactions",
   "branchSummaries",
+  "recordedUsage",
 ] as const;
 
 const zero = (): SafeUsage => ({ totalTokens: 0, cost: 0 });
@@ -118,12 +120,16 @@ export function buildDailyRows(contributions: readonly DailyContribution[]): {
         ]),
       );
       for (const part of COMPOSITION_PARTS) {
-        const total = row.composition[part];
-        foldCostProvenance(total, dated.composition[part]);
-        total.totalTokens += dated.composition[part].totalTokens;
-        total.cost = round(total.cost + dated.composition[part].cost);
+        const component = dated.composition[part];
+        if (component === undefined) continue;
+        const existing = row.composition[part];
+        const total = existing === undefined ? zero() : existing;
+        row.composition[part] = total;
+        foldCostProvenance(total, component);
+        total.totalTokens += component.totalTokens;
+        total.cost = round(total.cost + component.cost);
         for (const field of OPTIONAL_USAGE_FIELDS) {
-          const value = dated.composition[part][field];
+          const value = component[field];
           if (value === undefined) continue;
           const next = (total[field] ?? 0) + value;
           total[field] = field.endsWith("Cost") ? round(next) : next;

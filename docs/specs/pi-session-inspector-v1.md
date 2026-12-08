@@ -418,7 +418,7 @@ Counts saturate at the project safe-integer bound and saturation sets `truncated
 
 ## 5. Source precedence and reducer
 
-1. Persisted Pi assistant, tool-result, compaction and branch-summary usage/cost is billing authority and counted once.
+1. Persisted Pi assistant, tool-result, compaction, branch-summary and standalone `usage` entry usage/cost is billing authority and counted once. Standalone entries are not generations; arbitrary `kind` and `note` are not retained.
 2. WAL augments duration/state only; it cannot replace Pi usage/cost.
 3. Integrations enrich attribution/metrics. Child usage is a breakdown, never added to parent total.
 4. Checkpoints cache reducer state; source mismatch invalidates/replays them.
@@ -756,7 +756,7 @@ The Evidence Foundation (ADR 0016) is accepted only if all of the following hold
 11. Child `observedAt` is publication time, never run start/end.
 12. Child usage never contributes to session/native/model/history/global totals.
 13. Every native usage owner contributes at most once.
-14. When aggregate usage is `known`, four native usage composition buckets equal the native known total; overflow publishes no clamped aggregate.
+14. When aggregate usage is `known`, native usage composition buckets, including standalone recorded usage when present, equal the native known total; overflow publishes no clamped aggregate.
 15. Every dated usage line has exactly one normative UTC attribution date.
 16. Missing/invalid time can make dated evidence partial without erasing known session usage.
 17. Missing evidence never serializes as zero.

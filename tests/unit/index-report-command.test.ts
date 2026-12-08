@@ -650,9 +650,12 @@ test("snapshot writes exactly its requested target as one static document and ne
     // target's file.
     assert.deepEqual(
       (await readdir(harness.cache)).sort(),
-      [currentPath, historyPath, globalPath, sessionPath]
-        .map((path) => basename(path))
-        .sort(),
+      [
+        ".generated-outputs",
+        ...[currentPath, historyPath, globalPath, sessionPath].map((path) =>
+          basename(path),
+        ),
+      ].sort(),
     );
 
     // The atomic session target accepts no scope or range: the grammar refuses
@@ -665,7 +668,7 @@ test("snapshot writes exactly its requested target as one static document and ne
       await harness.handler()(args, harness.context({ mode: "interactive" }));
       assert.match(harness.notices.at(-1) ?? "", /usage|invalid|help/i, args);
     }
-    assert.equal((await readdir(harness.cache)).length, 4);
+    assert.equal((await readdir(harness.cache)).length, 5);
 
     // A manifest no root declares is a bounded refusal, not a document.
     await harness.handler()(
@@ -673,7 +676,7 @@ test("snapshot writes exactly its requested target as one static document and ne
       harness.context({ mode: "interactive" }),
     );
     assert.match(harness.notices.at(-1) ?? "", /unavailable/i);
-    assert.equal((await readdir(harness.cache)).length, 4);
+    assert.equal((await readdir(harness.cache)).length, 5);
 
     assert.equal(
       harness.notices.some((notice) =>
@@ -1022,6 +1025,45 @@ test("legacy syntax and removed flags return usage instead of the generic messag
       assert.match(text, /help/i, args);
       assert.equal(harness.opens.length, 0, args);
     }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test("exports never replace current or stored arbitrary Pi session paths", async () => {
+  const harness = await createHarness();
+  try {
+    await writeSessionManifest(harness);
+    for (const [mode, extension] of [
+      ["json", "json"],
+      ["snapshot current --no-open", "html"],
+    ] as const) {
+      const source = join(harness.directory, `active.${extension}`);
+      await writeFile(source, SESSION_SOURCE);
+      await harness.handler()(
+        `${mode} --output ${JSON.stringify(source)}`,
+        harness.context({ mode: "interactive", sessionFile: source }),
+      );
+      assert.equal(await readFile(source, "utf8"), SESSION_SOURCE);
+    }
+    const stored = join(harness.directory, "stored.json");
+    await writeFile(stored, SESSION_SOURCE);
+    const directory = join(harness.root, "sessions", "stored");
+    await mkdir(directory, { recursive: true });
+    await writeFile(
+      join(directory, "meta.json"),
+      JSON.stringify({
+        schemaVersion: 3,
+        sessionId: "stored",
+        sourceFile: stored,
+        state: "tracking",
+      }),
+    );
+    await harness.handler()(
+      `json --output ${JSON.stringify(stored)}`,
+      harness.context({ mode: "interactive" }),
+    );
+    assert.equal(await readFile(stored, "utf8"), SESSION_SOURCE);
   } finally {
     await harness.cleanup();
   }

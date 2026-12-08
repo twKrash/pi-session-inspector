@@ -7,6 +7,7 @@ import {
   mkdtemp,
   readFile,
   rm,
+  symlink,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -61,13 +62,36 @@ async function writeFromChild({
   return (JSON.parse(stdout) as string | null) ?? undefined;
 }
 
+test("cache cleanup preserves files not created by Inspector", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const source = join(root, "session.json");
+    await writeFile(source, "Pi session");
+    await utimes(source, new Date("2026-01-01"), new Date("2026-01-01"));
+    await cleanReportCache(root, new Date("2026-01-16"));
+    assert.equal(await readFile(source, "utf8"), "Pi session");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("expires generated report cache after fourteen days", async () => {
   const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
   try {
     const old = join(root, "old.html");
     const fresh = join(root, "fresh.html");
-    await writeFile(old, "old");
-    await writeFile(fresh, "fresh");
+    await writeReportOutput({
+      path: old,
+      content: "old",
+      cacheDirectory: root,
+      explicit: false,
+    });
+    await writeReportOutput({
+      path: fresh,
+      content: "fresh",
+      cacheDirectory: root,
+      explicit: false,
+    });
     await utimes(
       old,
       new Date("2026-01-01T00:00:00Z"),
@@ -86,6 +110,18 @@ test("caps generated report cache at 100 MiB oldest first", async () => {
   try {
     const old = join(root, "old.html");
     const fresh = join(root, "fresh.html");
+    await writeReportOutput({
+      path: old,
+      content: "old",
+      cacheDirectory: root,
+      explicit: false,
+    });
+    await writeReportOutput({
+      path: fresh,
+      content: "fresh",
+      cacheDirectory: root,
+      explicit: false,
+    });
     await writeFile(old, Buffer.alloc(60 * 1024 * 1024));
     await writeFile(fresh, Buffer.alloc(60 * 1024 * 1024));
     await utimes(
@@ -114,6 +150,135 @@ test("generates opaque cache filenames inside the cache for hostile session IDs"
     output,
     /^\/tmp\/inspector\/reports\/session-[a-f0-9]{64}\.html$/,
   );
+});
+
+test("refuses an export to a protected session source, including aliases", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const path = join(root, "session.json");
+    await writeFile(path, "Pi session");
+    assert.equal(
+      await writeReportOutput({
+        path,
+        content: "report",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+        protectedSources: [path],
+      }),
+      undefined,
+    );
+    const aliasDirectory = join(root, "alias");
+    await symlink(root, aliasDirectory);
+    assert.equal(
+      await writeReportOutput({
+        path: join(aliasDirectory, "session.json"),
+        content: "report",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+        protectedSources: [path],
+      }),
+      undefined,
+    );
+    assert.equal(await readFile(path, "utf8"), "Pi session");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("protects the target of a leaf-symlink session source", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const source = join(root, "actual.json");
+    const alias = join(root, "opened.json");
+    await writeFile(source, "Pi session");
+    await symlink(source, alias);
+    assert.equal(
+      await writeReportOutput({
+        path: source,
+        content: "report",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+        protectedSources: [alias],
+      }),
+      undefined,
+    );
+    assert.equal(await readFile(source, "utf8"), "Pi session");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cache cleanup protects a session opened through a leaf symlink", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const source = join(root, "actual.html");
+    const alias = join(root, "opened.json");
+    await writeReportOutput({
+      path: source,
+      content: "Pi session",
+      cacheDirectory: root,
+      explicit: false,
+    });
+    await symlink(source, alias);
+    await utimes(source, new Date("2026-01-01"), new Date("2026-01-01"));
+    await cleanReportCache(root, new Date("2026-01-16"), [alias]);
+    assert.equal(await readFile(source, "utf8"), "Pi session");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("incomplete source knowledge permits only new exports", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const existing = join(root, "existing.json");
+    const fresh = join(root, "new.json");
+    await writeFile(existing, "unknown session");
+    assert.equal(
+      await writeReportOutput({
+        path: existing,
+        content: "report",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+        sourcePathsComplete: false,
+      }),
+      undefined,
+    );
+    assert.equal(await readFile(existing, "utf8"), "unknown session");
+    assert.equal(
+      await writeReportOutput({
+        path: fresh,
+        content: "report",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+        sourcePathsComplete: false,
+      }),
+      fresh,
+    );
+    assert.equal(await readFile(fresh, "utf8"), "report");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("generated output never overwrites an unowned cache file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const path = join(root, "session.json");
+    await writeFile(path, "Pi session");
+    assert.equal(
+      await writeReportOutput({
+        path,
+        content: "report",
+        cacheDirectory: root,
+        explicit: false,
+      }),
+      undefined,
+    );
+    assert.equal(await readFile(path, "utf8"), "Pi session");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("never overwrites an explicit output, including one deliberately placed inside the cache", async () => {
@@ -279,6 +444,29 @@ test("recovers an orphaned stale cache lock", async () => {
     );
     assert.equal(await readFile(output, "utf8"), "recovered");
     await assert.rejects(access(join(cache, ".report-output.lock")));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("stale lock recovery leaves foreign content inside the lock directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const cache = join(root, "reports");
+    await writeCacheLock(cache, {
+      pid: 999_999_999,
+      acquiredAt: Date.now() - 31_000,
+    });
+    const foreign = join(cache, ".report-output.lock", "session.json");
+    await writeFile(foreign, "pi-data");
+
+    await writeReportOutput({
+      path: join(cache, "x.html"),
+      content: "x",
+      cacheDirectory: cache,
+      explicit: false,
+    });
+    assert.equal(await readFile(foreign, "utf8"), "pi-data");
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -5,6 +5,7 @@ import {
   type ErrorKind,
   type ErrorRecord,
   type Generation,
+  type RecordedUsage,
   type ReducedSession,
   type SessionEntry,
   type Tool,
@@ -45,6 +46,7 @@ export function reduceEntries(
   entries: readonly SessionEntry[],
 ): ReducedSession {
   const generations: Generation[] = [];
+  const recordedUsage: RecordedUsage[] = [];
   const tools: Tool[] = [];
   const compactions: Compaction[] = [];
   const errors: ErrorRecord[] = [];
@@ -60,6 +62,25 @@ export function reduceEntries(
   };
 
   for (const entry of entries) {
+    if (entry.type === "usage") {
+      const observed = readUsage(entry.usage);
+      recordedUsage.push({
+        id: entry.id,
+        timestamp: entry.timestamp,
+        provider: reportLabel(entry.provider, "unknown"),
+        model: reportLabel(entry.model, "unknown"),
+        ...(observed === undefined ? {} : { usage: observed }),
+      });
+      if (observed !== undefined) {
+        usage = addUsage(usage, observed);
+        composition.recordedUsage = addUsage(
+          composition.recordedUsage === undefined
+            ? zeroUsage
+            : composition.recordedUsage,
+          observed,
+        );
+      }
+    }
     if (entry.type === "message" && isRecord(entry.message)) {
       const message = entry.message;
       if (message.role === "assistant") {
@@ -173,10 +194,12 @@ export function reduceEntries(
     usageComposition: composition,
     usageFieldCoverage: usageFieldCoverage([
       ...generations.map((generation) => generation.usage),
+      ...recordedUsage.map((entry) => entry.usage),
       ...tools.map((tool) => tool.usage),
       ...compactions.map((compaction) => compaction.usage),
     ]),
     generations,
+    ...(recordedUsage.length === 0 ? {} : { recordedUsage }),
     tools,
     compactions,
     errors,

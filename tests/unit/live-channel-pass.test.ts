@@ -867,6 +867,14 @@ test("retiring a captured range releases the pass for remaining ranges", async (
     b.ping();
     await pong;
     assert.equal(passLoads, 1);
+    // The update is sent after an async projection, so it can trail the pong.
+    for (
+      let turn = 0;
+      turn < 100 &&
+      !updates.some((message) => message.includes('"theme":"dark"'));
+      turn += 1
+    )
+      await new Promise<void>((resolve) => setImmediate(resolve));
     assert.ok(updates.some((message) => message.includes('"theme":"dark"')));
   } finally {
     releaseLoad();

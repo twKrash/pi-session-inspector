@@ -1,6 +1,6 @@
 # ADR 0013: manifest source locator
 
-**Status:** accepted.
+**Status:** superseded by [ADR 0029](0029-pi-supplied-session-file-locator.md) for session source location.
 
 ## Context
 

@@ -1,5 +1,13 @@
-import { mkdir, rename, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { mkdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  normalize,
+  parse,
+} from "node:path";
 
 import { isSafeSessionId } from "../core/session-id.ts";
 import type { TrackingStorage } from "../pi/tracking.ts";
@@ -8,7 +16,7 @@ export { isSafeSessionId as isTrackingSessionId } from "../core/session-id.ts";
 const MAX_SOURCE_FILE_LENGTH = 255;
 
 export type TrackingMetadata = {
-  schemaVersion: 2;
+  schemaVersion: 2 | 3;
   sessionId: string;
   sourceFile: string;
   state: "tracking";
@@ -26,7 +34,18 @@ export function isTrackingSourceFile(sourceFile: string): boolean {
   );
 }
 
-/** Parses only the current bounded Inspector tracking manifest format. */
+/** Accepts a bounded absolute path supplied by Pi, without path normalization. */
+export function isTrackingSourcePath(sourceFile: string): boolean {
+  return (
+    sourceFile.length <= 4096 &&
+    isAbsolute(sourceFile) &&
+    normalize(sourceFile) === sourceFile &&
+    !sourceFile.includes("\0") &&
+    sourceFile !== parse(sourceFile).root
+  );
+}
+
+/** Parses supported Inspector tracking manifest formats. */
 export function parseTrackingMetadata(
   value: unknown,
   sessionId: string,
@@ -41,17 +60,19 @@ export function parseTrackingMetadata(
   }
   const metadata = value as Partial<TrackingMetadata>;
   if (
-    metadata.schemaVersion !== 2 ||
+    (metadata.schemaVersion !== 2 && metadata.schemaVersion !== 3) ||
     metadata.sessionId !== sessionId ||
     typeof metadata.sourceFile !== "string" ||
-    !isTrackingSourceFile(metadata.sourceFile) ||
+    !(metadata.schemaVersion === 2
+      ? isTrackingSourceFile(metadata.sourceFile)
+      : isTrackingSourcePath(metadata.sourceFile)) ||
     metadata.state !== "tracking" ||
     !isSafeSessionId(sessionId)
   ) {
     return undefined;
   }
   return {
-    schemaVersion: 2,
+    schemaVersion: metadata.schemaVersion,
     sessionId,
     sourceFile: metadata.sourceFile,
     state: "tracking",
@@ -83,9 +104,44 @@ function validateSessionId(sessionId: string): void {
 }
 
 function validateSourceFile(sourceFile: string): void {
-  if (!isTrackingSourceFile(sourceFile)) {
-    throw new TypeError("sourceFile must be a direct .jsonl basename");
+  if (!isTrackingSourceFile(sourceFile) && !isTrackingSourcePath(sourceFile)) {
+    throw new TypeError(
+      "sourceFile must be a direct .jsonl basename or absolute path",
+    );
   }
+}
+
+/**
+ * A Pi source that is, or aliases, a manifest destination would be replaced by
+ * tracking itself. The check covers a source that does not exist yet (by its
+ * resolved parent plus basename) and runs again before promotion, because the
+ * marker append can create the source in between.
+ */
+async function refuseSourceAliasingManifest(
+  sourceFile: string,
+  sessionDirectory: string,
+): Promise<void> {
+  if (!isAbsolute(sourceFile)) return;
+  const directory = await realpath(sessionDirectory);
+  const candidates: string[] = [];
+  for (const read of [
+    () => realpath(sourceFile),
+    async () => join(await realpath(dirname(sourceFile)), basename(sourceFile)),
+  ]) {
+    try {
+      candidates.push(await read());
+    } catch {
+      // A missing path cannot alias a manifest by that route.
+    }
+  }
+  if (
+    candidates.some((candidate) =>
+      ["meta.json", "meta.json.pending"].some(
+        (name) => candidate === join(directory, name),
+      ),
+    )
+  )
+    throw new TypeError("sourceFile aliases an Inspector tracking manifest");
 }
 
 /** Creates Inspector-owned metadata storage for one Pi session. */
@@ -106,7 +162,7 @@ export function createTrackingStorage({
   );
   validateSourceFile(sourceFile);
   const metadata = `${JSON.stringify({
-    schemaVersion: 2,
+    schemaVersion: isTrackingSourceFile(sourceFile) ? 2 : 3,
     sessionId,
     sourceFile,
     state: "tracking",
@@ -123,13 +179,28 @@ export function createTrackingStorage({
     async writePending(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
       await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
-      await writeFile(pendingPath, metadata, { encoding: "utf8", mode: 0o600 });
+      await refuseSourceAliasingManifest(sourceFile, sessionDirectory);
+      // Rename replaces the pending entry itself, so a symlink or hard link
+      // there can never redirect the write onto a Pi session file.
+      const temporary = `${pendingPath}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await writeFile(temporary, metadata, {
+          encoding: "utf8",
+          mode: 0o600,
+          flag: "wx",
+        });
+        await rename(temporary, pendingPath);
+      } catch (error) {
+        await rm(temporary).catch(() => undefined);
+        throw error;
+      }
     },
     appendMarker(): void {
       appendEntry("session-inspector:tracking-start", { schemaVersion: 1 });
     },
     async promote(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
+      await refuseSourceAliasingManifest(sourceFile, sessionDirectory);
       await rename(pendingPath, metadataPath);
     },
   };

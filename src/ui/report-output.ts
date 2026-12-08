@@ -1,10 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
+  lstat,
+  link,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -25,6 +29,7 @@ import { serializeRangeQuery, type RangeIntent } from "./range.ts";
 const MAX_CACHE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_BYTES = 100 * 1024 * 1024;
 const EXPLICIT_OUTPUTS_FILE = ".explicit-outputs";
+const GENERATED_OUTPUTS_FILE = ".generated-outputs";
 const CACHE_LOCK_DIRECTORY = ".report-output.lock";
 const CACHE_LOCK_OWNER_FILE = "owner.json";
 const CACHE_LOCK_STALE_MS = 30_000;
@@ -42,24 +47,27 @@ type CacheLockOwner = {
 export async function cleanReportCache(
   directory: string,
   now = new Date(),
+  protectedSources: readonly string[] = [],
 ): Promise<void> {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const explicitNames = await readExplicitOutputNames(directory);
-    const files = await Promise.all(
-      entries
-        .filter(
-          (entry) =>
-            entry.isFile() &&
-            entry.name !== EXPLICIT_OUTPUTS_FILE &&
-            !explicitNames.has(entry.name),
-        )
-        .map(async (entry) => {
-          const path = join(directory, entry.name);
-          const info = await stat(path);
-          return { path, mtimeMs: info.mtimeMs, size: info.size };
-        }),
-    );
+    const generated = await readGeneratedOutputs(directory);
+    const files = (
+      await Promise.all(
+        entries
+          .filter((entry) => entry.isFile() && !explicitNames.has(entry.name))
+          .map(async (entry) => {
+            const path = join(directory, entry.name);
+            if (await isProtectedReportPath(path, protectedSources))
+              return undefined;
+            const info = await stat(path);
+            const identity = generated[entry.name];
+            if (identity !== `${info.dev}:${info.ino}`) return undefined;
+            return { path, mtimeMs: info.mtimeMs, size: info.size };
+          }),
+      )
+    ).filter((file) => file !== undefined);
     files.sort(
       (left, right) =>
         left.mtimeMs - right.mtimeMs || left.path.localeCompare(right.path),
@@ -143,12 +151,9 @@ export function generatedSnapshotPath(
 /**
  * Whether one explicit report destination may be written: a user-owned file
  * that carries the report's own `extension` and never names Pi's persisted
- * session source (AGENTS.md invariant 1). Pi keeps every session source as a
- * `.jsonl` path, so requiring a `.json` JSON export or a `.html` snapshot
- * refuses one directly in either mode; a snapshot additionally stays outside
- * Pi's session directory, where those sources live. Lexical resolution only:
- * nothing here reads, creates, or writes, so a refusal can never touch the
- * destination.
+ * session source (AGENTS.md invariant 1). Extension and session-directory
+ * checks are lexical; writeReportOutput also checks known session sources
+ * before writing because Pi can use arbitrary session filenames.
  */
 export function isExplicitReportOutput(
   output: string,
@@ -157,8 +162,7 @@ export function isExplicitReportOutput(
 ): boolean {
   const resolved = resolve(output);
   if (!resolved.toLowerCase().endsWith(`.${extension}`)) return false;
-  // A `.json` export can never be a session source, so only the artifact
-  // destination takes the extra directory rule.
+  // Snapshots also stay outside Pi's session directory.
   if (extension === "json") return true;
   const inside = relative(resolve(sessionDirectory), resolved);
   if (inside === "") return false;
@@ -173,17 +177,27 @@ export async function writeReportOutput({
   content,
   cacheDirectory,
   explicit,
+  protectedSources = [],
+  sourcePathsComplete = true,
 }: {
   path: string;
   content: string;
   cacheDirectory: string;
   explicit: boolean;
+  protectedSources?: readonly string[];
+  sourcePathsComplete?: boolean;
 }): Promise<string | undefined> {
   try {
     const resolvedCacheDirectory = resolve(cacheDirectory);
     const resolvedPath = resolve(path);
     const isCacheFile = dirname(resolvedPath) === resolvedCacheDirectory;
-    if (isCacheFile && basename(resolvedPath) === EXPLICIT_OUTPUTS_FILE)
+    if (isCacheFile && !sourcePathsComplete) return undefined;
+    if (
+      isCacheFile &&
+      [EXPLICIT_OUTPUTS_FILE, GENERATED_OUTPUTS_FILE].includes(
+        basename(resolvedPath),
+      )
+    )
       return undefined;
     if (
       !explicit &&
@@ -193,18 +207,50 @@ export async function writeReportOutput({
     }
 
     const write = async (): Promise<string | undefined> => {
+      if (await isProtectedReportPath(path, protectedSources)) return undefined;
+      if (
+        isCacheFile &&
+        (await isProtectedReportPath(
+          join(
+            cacheDirectory,
+            explicit ? EXPLICIT_OUTPUTS_FILE : GENERATED_OUTPUTS_FILE,
+          ),
+          protectedSources,
+        ))
+      )
+        return undefined;
       if (!explicit) {
         if (
           (await readExplicitOutputNames(cacheDirectory)).has(basename(path))
         ) {
           return undefined;
         }
+        const generated = await readGeneratedOutputs(cacheDirectory);
+        try {
+          const info = await lstat(path);
+          if (
+            !info.isFile() ||
+            generated[basename(path)] !== `${info.dev}:${info.ino}`
+          )
+            return undefined;
+        } catch (error) {
+          if (!isMissingPath(error)) return undefined;
+        }
       }
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       if (explicit && isCacheFile)
         await rememberExplicitOutput(cacheDirectory, path);
-      await writeFileAtomically(path, content);
-      if (!explicit) await cleanReportCache(cacheDirectory);
+      await writeFileAtomically(path, content, !sourcePathsComplete);
+      if (!explicit) {
+        const generated = await readGeneratedOutputs(cacheDirectory);
+        const info = await stat(path);
+        generated[basename(path)] = `${info.dev}:${info.ino}`;
+        await writeFileAtomically(
+          join(cacheDirectory, GENERATED_OUTPUTS_FILE),
+          JSON.stringify(generated),
+        );
+        await cleanReportCache(cacheDirectory, new Date(), protectedSources);
+      }
       return resolvedPath;
     };
 
@@ -226,6 +272,7 @@ export async function writeReportOutput({
 async function writeFileAtomically(
   destination: string,
   content: string,
+  exclusive = false,
 ): Promise<void> {
   const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
   try {
@@ -234,10 +281,64 @@ async function writeFileAtomically(
       mode: 0o600,
       flag: "wx",
     });
-    await rename(temporary, destination);
+    if (exclusive) {
+      await link(temporary, destination);
+      await unlink(temporary);
+    } else {
+      await rename(temporary, destination);
+    }
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
+  }
+}
+
+async function isProtectedReportPath(
+  path: string,
+  sources: readonly string[],
+): Promise<boolean> {
+  const destination = resolve(path);
+  if (sources.some((source) => resolve(source) === destination)) return true;
+  let parent: string;
+  try {
+    parent = await realpath(dirname(destination));
+  } catch (error) {
+    if (isMissingPath(error)) return false;
+    throw error;
+  }
+  for (const source of sources) {
+    try {
+      if ((await realpath(source)) === join(parent, basename(destination)))
+        return true;
+      if (
+        basename(source) === basename(destination) &&
+        (await realpath(dirname(source))) === parent
+      )
+        return true;
+    } catch (error) {
+      if (!isMissingPath(error)) throw error;
+    }
+  }
+  return false;
+}
+
+async function readGeneratedOutputs(
+  directory: string,
+): Promise<Record<string, string>> {
+  try {
+    const parsed: unknown = JSON.parse(
+      await readFile(join(directory, GENERATED_OUTPUTS_FILE), "utf8"),
+    );
+    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+      return Object.create(null);
+    const result: Record<string, string> = Object.create(null);
+    for (const [name, identity] of Object.entries(parsed)) {
+      if (isSafeFileName(name) && typeof identity === "string")
+        result[name] = identity;
+    }
+    return result;
+  } catch {
+    return Object.create(null);
   }
 }
 
@@ -364,15 +465,20 @@ async function recoverStaleCacheLock(
   try {
     if ((await readFile(ownerPath, "utf8")) !== observedOwner) return;
     if (!isStaleDeadCacheLock(parseCacheLockOwner(observedOwner))) return;
+    // Never rename away a lock directory that holds anything but the owner record.
+    if (
+      (await readdir(lockDirectory)).some(
+        (name) => name !== CACHE_LOCK_OWNER_FILE,
+      )
+    )
+      return;
     const staleDirectory = `${lockDirectory}.stale-${randomUUID()}`;
     await rename(lockDirectory, staleDirectory);
-    await rm(staleDirectory, { force: true, recursive: true });
+    await removeLockDirectory(staleDirectory);
   } catch {
     // A changed, malformed, or inaccessible lock is never removed.
   } finally {
-    await rm(ownedClaimDirectory, { force: true, recursive: true }).catch(
-      () => undefined,
-    );
+    await removeLockDirectory(ownedClaimDirectory).catch(() => undefined);
   }
 }
 
@@ -408,10 +514,16 @@ async function removeOwnedCacheLock(
   try {
     const ownerPath = join(lockDirectory, CACHE_LOCK_OWNER_FILE);
     if ((await readFile(ownerPath, "utf8")) !== JSON.stringify(owner)) return;
-    await rm(lockDirectory, { force: true, recursive: true });
+    await removeLockDirectory(lockDirectory);
   } catch {
     // Cache cleanup is best effort and must never surface through a Pi command.
   }
+}
+
+/** Lock directories hold only the owner record; any other content is not ours and is left in place. */
+async function removeLockDirectory(directory: string): Promise<void> {
+  await rm(join(directory, CACHE_LOCK_OWNER_FILE), { force: true });
+  await rmdir(directory);
 }
 
 function isStaleDeadCacheLock(owner: CacheLockOwner): boolean {
@@ -454,6 +566,10 @@ function isPid(value: unknown): value is number {
 
 function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isMissingPath(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function isPidMissing(error: unknown): boolean {

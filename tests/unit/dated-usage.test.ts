@@ -13,12 +13,14 @@ import { reduceEntries } from "../../src/core/reduce.ts";
 import { toSessionReport, type SessionReport } from "../../src/core/reports.ts";
 import { parseSessionJsonl } from "../../src/pi/adapter.ts";
 import {
+  type DateUsageRow,
   sessionDatedUsage,
   usageFieldCoverageOf,
 } from "../../src/ui/dated-usage.ts";
 import { buildDailyRows } from "../../src/ui/daily.ts";
 import { loadHistoryReports } from "../../src/ui/load-history.ts";
 import { projectCurrentView } from "../../src/ui/ui-projection.ts";
+import { sessionView } from "../../src/ui/report-projection.ts";
 
 const FIXTURE = "tests/fixtures/pi/0.85.1/mixed-usage.jsonl";
 
@@ -54,6 +56,134 @@ test("projects a canonical session directly into the report DTO", () => {
   assert.deepEqual(actual.models, expected.models);
   assert.equal(actual.evidenceHealth.core, "supported");
   assert.ok(actual.retainedAggregates);
+});
+
+test("recorded usage reaches canonical, dated, and daily projections", () => {
+  const session = canonicalOf("tests/fixtures/pi/1.8.0/recorded-usage.jsonl");
+  const report = toSessionReport(session);
+  assert.equal(report.usage?.totalTokens, 60);
+  assert.equal(report.usage?.cost, 3);
+  assert.equal(
+    report.models.find((model) => model.model === "child-model")?.totalTokens,
+    50,
+  );
+  const dated = sessionDatedUsage(session);
+  assert.equal(dated.dates[0]?.totalTokens, 60);
+  assert.equal(dated.dates[0]?.composition.recordedUsage?.totalTokens, 50);
+  assert.equal(
+    dated.models.find((model) => model.model === "child-model")?.generations,
+    0,
+  );
+  const daily = buildDailyRows([
+    {
+      sessionId: session.sessionId,
+      rows: dated.dates,
+      truncated: dated.truncated,
+    },
+  ]);
+  assert.equal(daily.rows[0]?.composition.recordedUsage?.totalTokens, 50);
+});
+
+test("mixed generation and recorded usage never presents generation-only model splits", () => {
+  const source = readFileSync(
+    "tests/fixtures/pi/1.8.0/recorded-usage.jsonl",
+    "utf8",
+  ).replace('"model":"child-model"', '"model":"parent-model"');
+  const parsed = parseSessionJsonl(source);
+  const report = toSessionReport(
+    reduceEntries(parsed.id ?? "fixture", parsed.entries),
+  );
+  const model = sessionView(report).models.find(
+    (row) => row.model === "parent-model",
+  );
+  assert.equal(model?.totalTokens, 60);
+  assert.equal(model?.inputTokens, undefined);
+  assert.equal(model?.outputTokens, undefined);
+});
+
+test("recorded usage honors active scope and preserves missing evidence", () => {
+  const source = readFileSync(
+    "tests/fixtures/pi/1.8.0/recorded-usage.jsonl",
+    "utf8",
+  );
+  const branch = JSON.stringify({
+    type: "usage",
+    id: "u2",
+    parentId: "g1",
+    timestamp: "2026-01-01T00:00:04.000Z",
+    provider: "fixture",
+    model: "other",
+    usage: { input: -1 },
+  });
+  const parsed = parseSessionJsonl(`${source}\n${branch}\n`);
+  const build = (scope: "tree" | "active", leafId: string | null) => {
+    const result = buildCanonicalSession({
+      parsed,
+      scope,
+      leafId,
+      evidence: { atomic: [], folded: [] },
+    });
+    assert.equal(result.state, "ready");
+    if (result.state !== "ready") throw new Error("unreachable");
+    return result.session;
+  };
+  const tree = build("tree", null);
+  const active = build("active", "u1");
+  assert.equal(tree.usage.coverage["recorded-usage"].state, "partial");
+  assert.equal(active.usage.coverage["recorded-usage"].state, "complete");
+  // A recorded entry without valid usage still counts as a dated owner.
+  const coverage = (session: CanonicalSession) =>
+    usageFieldCoverageOf(sessionDatedUsage(session).dates[0] as DateUsageRow)
+      ?.inputTokens;
+  assert.deepEqual(coverage(tree), {
+    state: "partial",
+    owners: 3,
+    ownersWithValue: 2,
+  });
+  assert.deepEqual(coverage(active), {
+    state: "complete",
+    owners: 2,
+    ownersWithValue: 2,
+  });
+  assert.equal(toSessionReport(tree).usage?.totalTokens, 60);
+  assert.equal(toSessionReport(active).usage?.totalTokens, 60);
+});
+
+test("withholds model aggregates when recorded usage overflows", () => {
+  for (const field of ["tokens", "cost"] as const) {
+    const source = readFileSync(
+      "tests/fixtures/pi/1.8.0/recorded-usage.jsonl",
+      "utf8",
+    ).replace('"model":"child-model"', '"model":"parent-model"');
+    const entry = (id: string, parentId: string, value: number) =>
+      JSON.stringify({
+        type: "usage",
+        id,
+        parentId,
+        timestamp: "2026-01-01T00:00:05.000Z",
+        provider: "fixture",
+        model: "parent-model",
+        usage: {
+          totalTokens: field === "tokens" ? value : 0,
+          cost: { total: field === "cost" ? value : 0 },
+        },
+      });
+    const parsed = parseSessionJsonl(
+      `${source}\n${entry("u2", "u1", Number.MAX_SAFE_INTEGER)}\n${entry("u3", "u2", 2)}\n`,
+    );
+    const result = buildCanonicalSession({
+      parsed,
+      scope: "tree",
+      leafId: null,
+      evidence: { atomic: [], folded: [] },
+    });
+    assert.equal(result.state, "ready");
+    if (result.state !== "ready") throw new Error("unreachable");
+    assert.equal(result.session.usage.state, "unavailable");
+    const report = toSessionReport(result.session);
+    assert.deepEqual(report.models, []);
+    assert.deepEqual(sessionView(report).models, []);
+  }
 });
 
 test("the marker-bearing fixture builds a ready canonical session", () => {

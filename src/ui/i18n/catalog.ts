@@ -125,9 +125,10 @@ export const ENGLISH_CATALOG = {
   "metric.usage.toolResults": "Tool results",
   "metric.usage.compactions": "Compactions",
   "metric.usage.branchSummaries": "Branch summaries",
+  "metric.usage.recordedUsage": "Recorded usage",
   "usage.title": "Usage composition",
   "usage.note":
-    "Generations, tool results, compactions, and branch summaries are persisted native usage, counted once.",
+    "Generations, tool results, compactions, branch summaries, and recorded usage are persisted native usage, counted once.",
   "usage.total": "Total",
   "usage.reconciled": "Reconciles to total",
   "usage.unreconciled": "Does not reconcile to total",
@@ -182,7 +183,7 @@ export const ENGLISH_CATALOG = {
     "Global report carries no integration observations",
   "evidence.global.errors": "Global report carries no error records",
   "models.note":
-    "Persisted generation usage grouped by provider and model. Tool results, compactions, and branch summaries carry no model attribution, so they stay in the session total and never in a model row.",
+    "Persisted generation and standalone recorded usage grouped by provider and model. Tool results, compactions, and branch summaries carry no model attribution, so they stay in the session total and never in a model row.",
   "models.none": "No native generations recorded.",
   "tools.note":
     "Tokens and cost appear only when a matching tool result persisted usage.",
@@ -232,7 +233,7 @@ export const ENGLISH_CATALOG = {
   // The root's own scope: the session's persisted native usage, never the
   // generation slice the model table shows and never a child-inclusive total.
   "agents.tree.scope":
-    "Session total · persisted native usage for this range (generations, tool results, compactions, and branch summaries).",
+    "Session total · persisted native usage for this range (generations, standalone recorded usage, tool results, compactions, and branch summaries).",
   "agents.tree.container": "Run container",
   // Every container row reads the same, so the group ordinal is what tells two
   // of them apart (for a reader who cannot see which list they are in).

@@ -4,6 +4,18 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-07
+
+### Added
+
+- Count Pi 1.8 standalone usage entries in session, history, and daily reports
+  without inventing model generations or double-counting child usage.
+
+### Fixed
+
+- Use Pi's supplied session file for current-session tracking and reporting,
+  including sessions stored outside the default session directory.
+
 ### Security
 
 - The release workflow checks out `refs/tags/<tag>`, so a manual run that

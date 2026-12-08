@@ -2435,3 +2435,34 @@ test("History page projection preserves cursor order while reusing row membershi
     false,
   );
 });
+
+test("a period composition counts recorded usage only from the rows that carry it", () => {
+  const plain = dateRow({
+    date: "2026-02-02",
+    totalTokens: 10,
+    cost: 1,
+    generations: 1,
+  });
+  const withRecorded = dateRow({
+    date: "2026-02-03",
+    totalTokens: 10,
+    cost: 1,
+    generations: 1,
+  });
+  withRecorded.composition.recordedUsage = { totalTokens: 7, cost: 0.5 };
+  const view = projectCurrentView(
+    {
+      availability: "available",
+      report: economicsReport(),
+      daily: foldedDaily([plain, withRecorded], "session-mixed-recorded"),
+    },
+    "tree",
+  );
+  const part = view.range?.composition?.parts.find(
+    (entry) => entry.key === "recordedUsage",
+  );
+  assert.deepEqual(part && { totalTokens: part.totalTokens, cost: part.cost }, {
+    totalTokens: 7,
+    cost: 0.5,
+  });
+});

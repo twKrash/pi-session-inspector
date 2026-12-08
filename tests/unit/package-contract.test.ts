@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 
 /** The released version this branch ships (SemVer, ADR 0018). */
-const RELEASE_VERSION = "1.7.2";
+const RELEASE_VERSION = "1.8.0";
 
 /**
  * The three browser assets the server and package share. `client.bundle.js` is
@@ -35,7 +35,8 @@ function packageManifest(): PackageManifest {
 function shippedSourceFiles(directory = "src"): string[] {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) return shippedSourceFiles(path);
+    // statSync follows symlinks, so a symlinked source tree is walked, not read as a file.
+    if (statSync(path).isDirectory()) return shippedSourceFiles(path);
     return [path];
   });
 }
