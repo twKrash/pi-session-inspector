@@ -373,7 +373,11 @@ test("the file sink rotates a full log when nothing protected is in the way", as
     const filler = "x".repeat(MAX_DEBUG_BYTES - 3);
     await writeFile(path, filler);
     createDebugFileSink(path)("next\n");
-    await waitFor(async () => (await readFile(path, "utf8")) === "next\n");
+    // Between the rename and the append the live file is briefly absent.
+    await waitFor(
+      async () =>
+        (await readFile(path, "utf8").catch(() => undefined)) === "next\n",
+    );
     assert.equal(await readFile(`${path}.1`, "utf8"), filler);
   } finally {
     await rm(directory, { recursive: true, force: true });
