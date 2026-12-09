@@ -4,7 +4,7 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
-## [1.8.0] - 2026-12-09
+## [1.8.0] - 2026-12-10
 
 ### Added
 
@@ -41,6 +41,10 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
   tracking manifests, history recovery, the debug log) it reads the file's
   header and skips the write when it is a Pi session. Replacing a symlink
   replaces the link, not its target; a hard link to a session is refused.
+- Provider and model labels on recorded usage that look like file paths
+  (absolute, relative, home-relative or Windows, including padded or embedded
+  ones) are redacted in reports, and the usage entry's `kind` and `note` are
+  never reported, so a locally served model cannot expose its path.
 - The release workflow checks out `refs/tags/<tag>`, so a manual run that
   names a branch fails before publishing instead of qualifying that branch.
 
