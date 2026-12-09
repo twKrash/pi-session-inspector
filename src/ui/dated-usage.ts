@@ -36,6 +36,7 @@ export type DateUsageRow = {
     toolResults: SafeUsage;
     compactions: SafeUsage;
     branchSummaries: SafeUsage;
+    recordedUsage?: SafeUsage;
   };
 } & OptionalUsageFields &
   Pick<Usage, "costProvenance"> &
@@ -61,6 +62,7 @@ const COMPOSITION_PART: Readonly<
   "tool-result": "toolResults",
   compaction: "compactions",
   "branch-summary": "branchSummaries",
+  "recorded-usage": "recordedUsage",
   "child-run": undefined,
 };
 export const OPTIONAL_USAGE_FIELDS = [
@@ -189,7 +191,9 @@ export function sessionDatedUsage(session: CanonicalSession): {
     usage: Usage,
     part: keyof DateUsageRow["composition"],
   ): void => {
-    const component = row.composition[part];
+    const existing = row.composition[part];
+    const component = existing === undefined ? zero() : existing;
+    row.composition[part] = component;
     foldCostProvenance(row, usage);
     foldCostProvenance(component, usage);
     component.totalTokens += usage.totalTokens;
@@ -278,6 +282,11 @@ export function sessionDatedUsage(session: CanonicalSession): {
   for (const compaction of session.compactions) {
     addMissingOwner(compaction.id, compaction.timestamp);
   }
+  for (const recorded of session.recordedUsage === undefined
+    ? []
+    : session.recordedUsage) {
+    addMissingOwner(`recorded:${recorded.id}`, recorded.timestamp);
+  }
   for (const error of session.errors) {
     const date = dayOf(error.timestamp);
     if (date !== undefined) rowFor(date).errors += 1;
@@ -285,32 +294,60 @@ export function sessionDatedUsage(session: CanonicalSession): {
   const byModel = new Map<string, DatedModelRow>();
   const perDate = new Map<string, Set<string>>();
   let modelsTruncated = false;
-  for (const generation of session.generations) {
-    const date = dateByOwner.get(generation.id);
-    if (date === undefined) continue;
-    const key = `${date}\u0000${generation.provider}\u0000${generation.model}`;
+  const addModel = (
+    ownerId: string,
+    provider: string,
+    model: string,
+    usage: Usage,
+    generations: number,
+  ) => {
+    const date = dateByOwner.get(ownerId);
+    if (date === undefined) return;
+    const key = `${date}\u0000${provider}\u0000${model}`;
     const seen = perDate.get(date) ?? new Set<string>();
     if (!seen.has(key)) {
       if (seen.size >= MAX_MODELS_PER_DATE) {
         modelsTruncated = true;
-        continue;
+        return;
       }
       seen.add(key);
       perDate.set(date, seen);
     }
     const row = byModel.get(key) ?? {
       date,
-      provider: generation.provider,
-      model: generation.model,
+      provider,
+      model,
       generations: 0,
       totalTokens: 0,
       cost: 0,
     };
-    row.generations += 1;
-    foldCostProvenance(row, generation.usage);
-    row.totalTokens += generation.usage.totalTokens;
-    row.cost = round(row.cost + generation.usage.cost);
+    row.generations += generations;
+    foldCostProvenance(row, usage);
+    row.totalTokens += usage.totalTokens;
+    row.cost = round(row.cost + usage.cost);
     byModel.set(key, row);
+  };
+  for (const generation of session.generations) {
+    addModel(
+      generation.id,
+      generation.provider,
+      generation.model,
+      generation.usage,
+      1,
+    );
+  }
+  for (const recorded of session.recordedUsage === undefined
+    ? []
+    : session.recordedUsage) {
+    if (recorded.usage !== undefined) {
+      addModel(
+        `recorded:${recorded.id}`,
+        recorded.provider,
+        recorded.model,
+        recorded.usage,
+        0,
+      );
+    }
   }
   const all = [...byDate.keys()].sort();
   const capped = all.length > MAX_DATED_DATES;

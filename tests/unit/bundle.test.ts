@@ -142,8 +142,10 @@ function projectionFor(
     part: keyof DateUsageRow["composition"],
     usage: { totalTokens: number; cost: number },
   ): void => {
-    row.composition[part].totalTokens += usage.totalTokens;
-    row.composition[part].cost += usage.cost;
+    const component = row.composition[part] ?? { totalTokens: 0, cost: 0 };
+    row.composition[part] = component;
+    component.totalTokens += usage.totalTokens;
+    component.cost += usage.cost;
     row.totalTokens += usage.totalTokens;
     row.cost += usage.cost;
   };

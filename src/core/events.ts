@@ -286,6 +286,7 @@ export type UsageComposition = {
   toolResults: Usage;
   compactions: Usage;
   branchSummaries: Usage;
+  recordedUsage?: Usage;
 };
 
 export type SessionEntry = {
@@ -306,6 +307,14 @@ export type Generation = {
   provider: string;
   model: string;
   usage: Usage;
+};
+
+export type RecordedUsage = {
+  id: string;
+  timestamp: string;
+  provider: string;
+  model: string;
+  usage?: Usage;
 };
 
 export type Tool = {
@@ -353,6 +362,7 @@ export type ReducedSession = {
   usageComposition: UsageComposition;
   usageFieldCoverage?: UsageFieldCoverageMap;
   generations: Generation[];
+  recordedUsage?: RecordedUsage[];
   tools: Tool[];
   compactions: Compaction[];
   errors: ErrorRecord[];

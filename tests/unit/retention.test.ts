@@ -2036,3 +2036,49 @@ test("a retention cutoff between two observations keeps the snapshot", async () 
     await rm(directory, { force: true, recursive: true });
   }
 });
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+test("a Pi session at a pruned segment's closed-marker path is never deleted", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-retention-"));
+  try {
+    const shard = join(directory, "wal", "writer-2");
+    await mkdir(shard, { recursive: true });
+    const path = join(shard, "2026-09-01.jsonl");
+    await writeFile(path, recordFor("writer-2", 1, "2026-09-01T12:00:00.000Z"));
+    await writeFile(join(shard, ".owner"), `${UNREACHABLE_PID}\n`);
+    await writeFile(`${path}.closed`, PI_SESSION);
+    await setModifiedTime(path, "2026-09-20T12:00:00.000Z");
+    const lease = await acquireLease(directory);
+    assert.equal(
+      await writeCheckpoint({
+        directory,
+        lease,
+        checkpoint: {
+          ...checkpoint(1),
+          cursors: { pi: sourceCursor, wal: { "writer-2": 1 } },
+        },
+      }),
+      true,
+    );
+    assert.equal(
+      await pruneExpiredWalSegments({
+        directory,
+        lease,
+        now: () => directoryNow,
+        validate: async () => true,
+      }),
+      1,
+    );
+    await lease.release();
+    assert.equal(await readFile(`${path}.closed`, "utf8"), PI_SESSION);
+  } finally {
+    await rm(directory, { force: true, recursive: true });
+  }
+});

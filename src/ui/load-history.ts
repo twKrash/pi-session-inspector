@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import {
   attachSubagentEvidence,
@@ -558,10 +558,9 @@ async function scanDiscoveredSession(
                     ...(resolvedSource === undefined
                       ? {}
                       : {
-                          sessionFile: join(
-                            options.sessionDirectory(),
-                            sourceFile,
-                          ),
+                          sessionFile: isAbsolute(sourceFile)
+                            ? sourceFile
+                            : join(options.sessionDirectory(), sourceFile),
                         }),
                   }),
               );

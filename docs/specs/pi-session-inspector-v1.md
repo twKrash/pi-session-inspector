@@ -418,7 +418,7 @@ Counts saturate at the project safe-integer bound and saturation sets `truncated
 
 ## 5. Source precedence and reducer
 
-1. Persisted Pi assistant, tool-result, compaction and branch-summary usage/cost is billing authority and counted once.
+1. Persisted Pi assistant, tool-result, compaction, branch-summary and standalone `usage` entry usage/cost is billing authority and counted once. Standalone entries are not generations; arbitrary `kind` and `note` are not retained.
 2. WAL augments duration/state only; it cannot replace Pi usage/cost.
 3. Integrations enrich attribution/metrics. Child usage is a breakdown, never added to parent total.
 4. Checkpoints cache reducer state; source mismatch invalidates/replays them.
@@ -493,7 +493,7 @@ type CheckpointEvidence = {
 
 Inventory observation freshness is normative. `observedAt` is the time of the **latest successful observation**, not the time the content last changed: the snapshot file, the in-memory mirror handed to the builder, and `aggregates.resourceCounts.observedAt` all carry the same observation instant when one is known; a later successful observation with byte-equivalent content advances `observedAt`; a failed observation leaves the previous value untouched and never advances it; `mtime` is never evidence time, never a freshness input, and never a retention input once `observedAt` exists. Retention measures inventory expiry against `observedAt`. The `inventory-observation-time-missing` diagnostic therefore signals genuinely instant-less inventory evidence (a legacy or otherwise observation-time-free snapshot); it is not a statement about the shape of the in-memory mirror, so a readable snapshot with a known instant must not raise it while the same report publishes a known `resourceCounts.observedAt`.
 
-Tracking: create pending session metadata; append native `session-inspector:tracking-start`; atomically promote metadata. Earliest valid marker establishes boundary. Pending state recovers marker/manifest crash. Missing entire analyzer root needs explicit repair scan—not normal discovery.
+Tracking: create pending session metadata; append native `session-inspector:tracking-start`; atomically promote metadata. Earliest valid marker establishes boundary. Pending state recovers marker/manifest crash. A session file Pi keeps outside `getSessionDir()` is recorded as a version 3 manifest with its private absolute path (ADR 0029); tracking refuses a session file inside the Inspector root. Missing entire analyzer root needs explicit repair scan—not normal discovery.
 
 Each process creates an immutable random writer ID, exclusively claims its active marker, then owns only matching WAL shard. Flush at 200 ms, 64 events, or 256 KiB; immediate on lifecycle boundary. Do not `fsync` each event. Queue cap is 1 MiB: shed coalescible data, record drop when possible, then disable writer. Process-crash durability is target; power-loss durability is not.
 
@@ -756,7 +756,7 @@ The Evidence Foundation (ADR 0016) is accepted only if all of the following hold
 11. Child `observedAt` is publication time, never run start/end.
 12. Child usage never contributes to session/native/model/history/global totals.
 13. Every native usage owner contributes at most once.
-14. When aggregate usage is `known`, four native usage composition buckets equal the native known total; overflow publishes no clamped aggregate.
+14. When aggregate usage is `known`, native usage composition buckets, including standalone recorded usage when present, equal the native known total; overflow publishes no clamped aggregate.
 15. Every dated usage line has exactly one normative UTC attribution date.
 16. Missing/invalid time can make dated evidence partial without erasing known session usage.
 17. Missing evidence never serializes as zero.
@@ -770,7 +770,7 @@ The Evidence Foundation (ADR 0016) is accepted only if all of the following hold
 25. TUI/JSON, the localhost UI API, and immutable snapshot HTML consume the same L2 DTO.
 26. Replaying unchanged sources yields byte-identical canonical JSON and reports.
 27. Adapter/storage failures never alter Pi execution.
-28. Inspector never mutates Pi JSONL except the tracking marker.
+28. Inspector never mutates Pi JSONL except the tracking marker. Before any Inspector write replaces, appends to, re-modes or deletes an existing file it reads the file's header and skips the write when it is a Pi session, wherever Pi keeps it. The live session path is also reserved at session start, so a not-yet-created Pi file is never created, replaced or turned into a directory (ADR 0029).
 29. Explicit skill invocation is a first-class fact while retained; pruned or overflow counts never fabricate invocation rows.
 30. Folded aggregate and retained atomic contributions are disjoint by cursor/seal boundary and are counted exactly once.
 31. Aggregate-only values are labelled, bounded, and never rendered as atomic detail or given a synthetic timestamp.

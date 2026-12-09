@@ -32,7 +32,13 @@ localhost UI, the TUI inside Pi, a self-contained immutable HTML snapshot, and
 the deterministic JSON report DTO — over the current session, one historical
 session, the session history, or the global aggregate.
 
-> **Status `1.7.2`:** current-session, history, global, ledger, localhost UI,
+> **Status `1.8.0`:** Pi 1.8 standalone `usage` entries count once as native
+> usage (they are not model generations, and child usage is still never added to
+> native totals); sessions Pi keeps outside its default session directory, at any
+> path or extension, are tracked and reported; and Inspector never replaces,
+> appends to or deletes a Pi session file, found by content wherever it lives, and never
+> creates or occupies the live session path before Pi writes it.
+> Current-session, history, global, ledger, localhost UI,
 > in-Pi TUI, immutable HTML snapshots, deterministic JSON reports, the `mcp`
 > semantic integration, native token economics/cache accounting, and subagent
 > AgentRun observability are available: current async runs can use bounded
@@ -260,12 +266,14 @@ identities use an opaque hashed basename. Generated cache expires after 14 days
 and is capped at 100 MiB, oldest first; explicit exports are never pruned.
 Relative `--output` paths resolve against the extension process working
 directory. An explicit output carries its own extension (`.html` for
-`snapshot`, `.json` for `json`) and never names Pi's own session data: a direct
-session-source path (a `.jsonl` file, or for `snapshot` anything inside Pi's
-session directory) is refused before any read or write. A destination that is a
-hard or symbolic link to a session source is not followed: the report replaces
-that directory entry atomically, so the session source keeps its own bytes and
-inode.
+`snapshot`, `.json` for `json`), and a `snapshot` stays outside Pi's session
+directory. Pi can keep a session at any path, so an existing destination is also
+read before it is replaced: a file that starts with a Pi session header is never
+overwritten, whatever its name, and the export is refused. A symbolic link at the
+destination is replaced as a link and its target keeps its bytes; a hard link to
+a session cannot be told from the session itself and is refused. The same check
+guards the report cache, its cleanup, the inventory snapshot, checkpoints,
+tracking manifests, history recovery and the debug log.
 
 `snapshot` HTML is one resolved, self-contained `file://` artifact: it opens
 with no server, runs no JavaScript, performs no network request, carries no
@@ -379,7 +387,7 @@ server's own projection.
 
 ## Guarantees
 
-- Pi session files remain source of truth; Inspector writes only its own metadata/WAL and a namespaced tracking marker.
+- Pi session files remain source of truth; Inspector writes only its own metadata/WAL and a namespaced tracking marker, and skips any write that would replace, append to or delete a file holding a Pi session header.
 - Telemetry cannot block or change agent execution.
 - WAL excludes prompts, outputs, raw tool arguments/results and provider payloads.
 - Metrics label native, live, cooperative, inferred, unavailable, or unsupported evidence.

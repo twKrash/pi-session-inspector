@@ -1,4 +1,4 @@
-import { open, lstat, realpath } from "node:fs/promises";
+import { lstat, open, realpath } from "node:fs/promises";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isBoundedToken } from "../core/evidence.ts";

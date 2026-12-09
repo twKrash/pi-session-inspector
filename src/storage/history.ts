@@ -7,14 +7,15 @@ import {
   stat,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
+import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 import { acquireMaintenanceLease } from "./lease.js";
 import {
   isTrackingSessionId,
   isTrackingSourceFile,
+  isTrackingSourcePath,
   parseTrackingMetadata,
-  trackingMetadataPaths,
   type TrackingMetadata,
+  trackingMetadataPaths,
 } from "./tracking.js";
 
 const MAX_HISTORY_SESSIONS = 206;
@@ -66,14 +67,19 @@ export async function resolveManifestSourceFile({
   sourceFile: string;
   sessionDirectory: string;
 }): Promise<string | undefined> {
-  if (!isTrackingSourceFile(sourceFile)) return undefined;
+  const local = isTrackingSourceFile(sourceFile);
+  if (!local && !isTrackingSourcePath(sourceFile)) return undefined;
   try {
-    const resolvedDirectory = await realpath(sessionDirectory);
-    const candidate = join(sessionDirectory, sourceFile);
+    const candidate = local ? join(sessionDirectory, sourceFile) : sourceFile;
     const candidateInfo = await lstat(candidate, { bigint: false });
     if (!candidateInfo.isFile()) return undefined;
     const resolvedCandidate = await realpath(candidate);
-    if (dirname(resolvedCandidate) !== resolvedDirectory) return undefined;
+    if (
+      local &&
+      dirname(resolvedCandidate) !== (await realpath(sessionDirectory))
+    ) {
+      return undefined;
+    }
     return resolvedCandidate;
   } catch {
     return undefined;
@@ -268,6 +274,8 @@ async function inspectManifest({
       diagnostics,
     );
     if (current.availability !== "available") return current;
+    await refusePiSessionFile(paths.pendingPath);
+    await refusePiSessionFile(paths.metadataPath);
     await rename(paths.pendingPath, paths.metadataPath);
     return current;
   } catch {
@@ -345,10 +353,13 @@ async function readMetadata(
 ): Promise<ReturnType<typeof parseTrackingMetadata> | undefined> {
   try {
     const metadata = await stat(path);
-    if (!metadata.isFile() || metadata.size > 1024) return undefined;
+    if (!metadata.isFile() || metadata.size > 32768) return undefined;
     const text = await readFile(path, "utf8");
-    if (Buffer.byteLength(text, "utf8") > 1024) return undefined;
-    return parseTrackingMetadata(JSON.parse(text), sessionId);
+    const size = Buffer.byteLength(text, "utf8");
+    if (size > 32768) return undefined;
+    const parsed = parseTrackingMetadata(JSON.parse(text), sessionId);
+    if (parsed?.schemaVersion === 2 && size > 1024) return undefined;
+    return parsed;
   } catch {
     return undefined;
   }

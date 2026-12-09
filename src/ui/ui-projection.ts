@@ -857,11 +857,15 @@ function periodComposition(
   rows: readonly DailyRow[],
   totals: UiRangeProjection["totals"],
 ): CompositionView {
-  const parts = COMPOSITION_PARTS.map((key) => {
+  const keys = rows.some((row) => row.composition.recordedUsage !== undefined)
+    ? [...COMPOSITION_PARTS, "recordedUsage" as const]
+    : COMPOSITION_PARTS;
+  const parts = keys.map((key) => {
     let totalTokens = 0;
     let cost = 0;
     for (const row of rows) {
       const part = row.composition[key];
+      if (part === undefined) continue;
       totalTokens += part.totalTokens;
       cost += part.cost;
     }

@@ -1,5 +1,10 @@
 import { appendFile, chmod, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
+import {
+  isPiSessionFile,
+  refusePiSessionAncestor,
+  refusePiSessionFile,
+} from "../safety/pi-session-file.ts";
 import { MAX_DEBUG_LINE_BYTES } from "./events.ts";
 import type { DebugSink } from "./log.ts";
 
@@ -41,7 +46,13 @@ export function createDebugFileSink(path: string): DebugSink {
     pending = pending
       .then(async () => {
         const directory = dirname(path);
+        // A reserved, not-yet-created Pi session path must not become a directory.
+        refusePiSessionAncestor(directory);
         await mkdir(directory, { recursive: true, mode: 0o700 });
+        // Pi may name its session file anywhere, including here, and it can
+        // replace the log after priming: check the live path on every write so
+        // we never chmod, rotate or append to one.
+        if (await isPiSessionFile(path)) return;
         if (!primed) {
           // A pre-existing directory or file must not keep a wider mode than
           // the Inspector storage contract allows. If the mode cannot be
@@ -57,6 +68,7 @@ export function createDebugFileSink(path: string): DebugSink {
         if (disabled) return;
         if (written > 0 && written + bytes > MAX_DEBUG_BYTES) {
           try {
+            await refusePiSessionFile(`${path}.1`);
             await rename(path, `${path}.1`);
             written = 0;
           } catch {

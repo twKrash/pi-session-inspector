@@ -1,3 +1,4 @@
+import { reservePiSessionPath } from "../safety/pi-session-file.ts";
 import { basename, dirname, join } from "node:path";
 
 import {
@@ -5,7 +6,10 @@ import {
   type InventorySnapshot,
 } from "../integrations/inventory.ts";
 import { refreshInventorySnapshot } from "../storage/inventory-snapshot.ts";
-import { isTrackingSourceFile } from "../storage/tracking.ts";
+import {
+  isTrackingSourceFile,
+  isTrackingSourcePath,
+} from "../storage/tracking.ts";
 
 /** Structural subset of the public Pi API used to read the inventory. */
 type InventoryApi = {
@@ -124,11 +128,17 @@ export function registerSessionStartTracking(
           return Promise.resolve();
         }
         sessionFile = capturedFile;
+        reservePiSessionPath(capturedFile);
         sessionDirectory = context.sessionManager.getSessionDir();
-        sourceFile = basename(sessionFile);
+        const name = basename(sessionFile);
+        sourceFile =
+          dirname(sessionFile) === sessionDirectory &&
+          isTrackingSourceFile(name)
+            ? name
+            : sessionFile;
         if (
-          dirname(sessionFile) !== sessionDirectory ||
-          !isTrackingSourceFile(sourceFile)
+          !isTrackingSourceFile(sourceFile) &&
+          !isTrackingSourcePath(sourceFile)
         ) {
           return Promise.resolve();
         }

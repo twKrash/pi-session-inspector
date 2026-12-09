@@ -7,6 +7,7 @@ import { addUsage, reduceEntries } from "../../src/core/reduce.ts";
 import { toSessionReport } from "../../src/core/reports.ts";
 import { parseSessionJsonl } from "../../src/pi/adapter.ts";
 import { renderJson } from "../../src/ui/json.ts";
+import { sessionView } from "../../src/ui/report-projection.ts";
 import { selectScope } from "../../src/pi/sessions.ts";
 
 const fixture = readFileSync(
@@ -28,6 +29,89 @@ function fixtureReport() {
     reduceEntries(session.id, selectScope(session.entries, "e7", "tree")),
   );
 }
+
+test("counts Pi 1.8 recorded usage without inventing a generation", () => {
+  const source = [
+    {
+      type: "session",
+      version: 3,
+      id: "recorded-usage",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/fixture",
+    },
+    {
+      type: "usage",
+      id: "u1",
+      parentId: null,
+      timestamp: "2026-01-01T00:00:01.000Z",
+      kind: "future-kind",
+      provider: "fixture",
+      model: "model-a",
+      usage: {
+        input: 10,
+        output: 5,
+        cacheRead: 2,
+        cacheWrite: 1,
+        totalTokens: 18,
+        cost: {
+          input: 0.01,
+          output: 0.01,
+          cacheRead: 0.005,
+          cacheWrite: 0.005,
+          total: 0.03,
+        },
+      },
+    },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n");
+  const session = parseSessionJsonl(source);
+  const report = toSessionReport(reduceEntries(session.id, session.entries));
+
+  assert.equal(report.usage?.totalTokens, 18);
+  assert.equal(report.usage?.cost, 0.03);
+  assert.equal(report.generations.length, 0);
+});
+
+test("attributes recorded usage without exposing its kind or note", () => {
+  const source = readFileSync(
+    "tests/fixtures/pi/1.8.0/recorded-usage.jsonl",
+    "utf8",
+  );
+  const session = parseSessionJsonl(source);
+  const report = toSessionReport(reduceEntries(session.id, session.entries));
+
+  assert.equal(session.unknownEntryCount, 0);
+  assert.equal(report.usage?.totalTokens, 60);
+  assert.equal(report.usage?.cost, 3);
+  const composition = sessionView(report).composition;
+  assert.deepEqual(composition.parts.at(-1), {
+    key: "recordedUsage",
+    totalTokens: 50,
+    cost: 2,
+    confidence: "native",
+  });
+  assert.equal(composition.reconciles, true);
+  assert.deepEqual(report.models, [
+    {
+      provider: "fixture",
+      model: "child-model",
+      generations: 0,
+      totalTokens: 50,
+      cost: 2,
+    },
+    {
+      provider: "fixture",
+      model: "parent-model",
+      generations: 1,
+      totalTokens: 10,
+      cost: 1,
+    },
+  ]);
+  const json = renderJson(report);
+  assert.equal(json.includes("private-fixture-note"), false);
+  assert.equal(json.includes("future-kind"), false);
+});
 
 test("retains Pi 0.85.1 input/output/cacheRead/cacheWrite token breakdown", () => {
   const report = fixtureReport();
@@ -667,4 +751,161 @@ test("a sub-precision unmarked cost is empty in every grouping", () => {
     addUsage(addUsage(provider, empty), unmarked).costProvenance,
     "provider",
   );
+});
+
+test("recorded usage accumulates across entries in the composition", () => {
+  const entry = (id: string, totalTokens: number, total: number) => ({
+    type: "usage",
+    id,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    provider: "fixture",
+    model: "model-a",
+    usage: {
+      input: totalTokens,
+      output: 0,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens,
+      cost: { input: total, output: 0, cacheRead: 0, cacheWrite: 0, total },
+    },
+  });
+  const session = parseSessionJsonl(
+    [
+      {
+        type: "session",
+        version: 3,
+        id: "recorded-twice",
+        timestamp: "2026-01-01T00:00:00.000Z",
+        cwd: "/fixture",
+      },
+      entry("u1", 10, 1),
+      entry("u2", 5, 0.5),
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n"),
+  );
+  const report = toSessionReport(reduceEntries(session.id, session.entries));
+  assert.equal(report.usageComposition?.recordedUsage?.totalTokens, 15);
+  assert.equal(report.usageComposition?.recordedUsage?.cost, 1.5);
+});
+
+test("the session view splits model tokens only when no recorded usage exists", () => {
+  const view = (source: string) => {
+    const session = parseSessionJsonl(source);
+    return sessionView(
+      toSessionReport(reduceEntries(session.id, session.entries)),
+    );
+  };
+  assert.deepEqual(
+    view(compositionFixture).models.map((row) => [
+      row.inputTokens,
+      row.outputTokens,
+      row.cacheReadTokens,
+      row.cacheWriteTokens,
+    ]),
+    [[10, 5, 2, 1]],
+  );
+  assert.equal(
+    view(
+      readFileSync("tests/fixtures/pi/1.8.0/recorded-usage.jsonl", "utf8"),
+    ).models.some((row) => row.inputTokens !== undefined),
+    false,
+  );
+});
+
+test("never reports a file path used as a recorded usage provider or model label", () => {
+  const entry = (id: string, provider: string, model: string) => ({
+    type: "usage",
+    id,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    provider,
+    model,
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  const source = [
+    {
+      type: "session",
+      version: 3,
+      id: "labels",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/f",
+    },
+    entry(
+      "u1",
+      "/home/alice/private-client/runner",
+      "C:\\Users\\alice\\m.gguf",
+    ),
+    entry("u2", "~/models", "anthropic/claude-x"),
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  const session = parseSessionJsonl(source);
+  const json = renderJson(
+    toSessionReport(reduceEntries(session.id, session.entries)),
+  );
+  assert.equal(json.includes("alice"), false);
+  assert.equal(json.includes("anthropic/claude-x"), true);
+});
+
+test("redacts relative, padded and embedded file paths used as recorded usage labels", () => {
+  const labels = [
+    "../private/provider",
+    "./private/local.gguf",
+    "..\\private\\model",
+    ".\\local.gguf",
+    " /home/fictional/private/model.gguf",
+    "\u0000/home/fictional/model",
+    "runner (/opt/models/x)",
+  ];
+  const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  const rows = labels.map((label, index) => ({
+    type: "usage",
+    id: `u${index}`,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    provider: label,
+    model: label,
+    usage,
+  }));
+  const source = [
+    {
+      type: "session",
+      version: 3,
+      id: "rel",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/f",
+    },
+    ...rows,
+    {
+      ...rows[0],
+      id: "keep",
+      provider: "anthropic",
+      model: "anthropic/claude-x",
+    },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n");
+  const session = parseSessionJsonl(source);
+  const json = renderJson(
+    toSessionReport(reduceEntries(session.id, session.entries)),
+  );
+  for (const fragment of ["private", "fictional", "local.gguf", "/opt/models"])
+    assert.equal(json.includes(fragment), false, fragment);
+  assert.equal(json.includes("anthropic/claude-x"), true);
 });

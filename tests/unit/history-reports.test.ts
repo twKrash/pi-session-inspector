@@ -330,6 +330,35 @@ test("the evidence provider receives the parent session file as Pi names it, eve
   }
 });
 
+test("passes the exact external parent file to the evidence provider", async () => {
+  const { root, sessionDirectory } = await createHistoryRoot();
+  try {
+    const sourceFile = join(root, "external-session.data");
+    await cp(join(sessionDirectory, "history-session.jsonl"), sourceFile);
+    await writeFile(
+      join(root, "sessions", "history-session", "meta.json"),
+      JSON.stringify({
+        schemaVersion: 3,
+        sessionId: "history-session",
+        sourceFile,
+        state: "tracking",
+      }),
+    );
+    const received: (string | undefined)[] = [];
+    const history = await loadHistoryReports({
+      ...historyOptions(root, sessionDirectory),
+      sessionEvidence: async ({ sessionFile }) => {
+        received.push(sessionFile);
+        return { evidence: { atomic: [], folded: [] } };
+      },
+    });
+    assert.equal(history.sessions[0]?.availability, "available");
+    assert.deepEqual(received, [sourceFile]);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
 test("degrades one session to unavailable when its evidence provider fails or returns nothing", async () => {
   const { root, sessionDirectory } = await createHistoryRoot();
   try {

@@ -10,6 +10,7 @@ const encoder = new TextEncoder();
  */
 export const KNOWN_PI_ENTRY_TYPES: ReadonlySet<string> = new Set([
   "message",
+  "usage",
   "model_change",
   "thinking_level_change",
   "compaction",

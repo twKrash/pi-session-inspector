@@ -242,6 +242,7 @@ export type UsageBucket =
   | "tool-result"
   | "compaction"
   | "branch-summary"
+  | "recorded-usage"
   | "child-run";
 
 export type CanonicalUsageLine = {
@@ -290,6 +291,9 @@ export type CanonicalSession = {
    */
   scopedEntryIds: string[];
   generations: Generation[];
+  recordedUsage?: NonNullable<
+    ReturnType<typeof reduceEntries>["recordedUsage"]
+  >;
   tools: Tool[];
   compactions: Compaction[];
   errors: ErrorRecord[];
@@ -1199,6 +1203,9 @@ function build(input: CanonicalSessionInput): CanonicalSessionBuildResult {
     markerEntryId: resolution.markerEntryId,
     scopedEntryIds: [...resolution.entryIds],
     generations: reduced.generations,
+    ...(reduced.recordedUsage === undefined
+      ? {}
+      : { recordedUsage: reduced.recordedUsage }),
     tools,
     compactions: reduced.compactions,
     errors: reduced.errors,
@@ -1521,6 +1528,20 @@ function buildUsage(
       provenance: nativeProvenance(entryId),
     });
   }
+  for (const recorded of reduced.recordedUsage ?? []) {
+    if (recorded.usage === undefined) continue;
+    lines.push({
+      id: `usage-line:recorded:${recorded.id}`,
+      ownerId: `recorded:${recorded.id}`,
+      domain: "native-session",
+      bucket: "recorded-usage",
+      usage: recorded.usage,
+      contributesToSession: true,
+      observedAt: timeKnown(recorded.timestamp, "pi-entry"),
+      attributedAt: timeKnown(recorded.timestamp, "pi-entry"),
+      provenance: nativeProvenance(recorded.id),
+    });
+  }
   for (const run of subagents?.runs ?? []) {
     const totalTokens = run.usage?.totalTokens;
     const cost = run.usage?.cost;
@@ -1560,6 +1581,11 @@ function buildUsage(
       presence.branchSummaries.size,
       presence.branchSummariesWithUsage.size,
     ),
+    "recorded-usage": coverageOf(
+      reduced.recordedUsage?.length ?? 0,
+      reduced.recordedUsage?.filter((entry) => entry.usage !== undefined)
+        .length ?? 0,
+    ),
     "child-run": coverageOf(
       subagents?.runs.length ?? 0,
       lines.filter((line) => line.domain === "child-breakdown").length,
@@ -1579,7 +1605,7 @@ function buildUsage(
     if (!line.contributesToSession) continue;
     const nextTotal = safeAdd(known, line.usage);
     const bucket = compositionBucket(line.bucket);
-    const nextBucket = safeAdd(composition[bucket], line.usage);
+    const nextBucket = safeAdd(composition[bucket] ?? zeroUsage(), line.usage);
     if (nextTotal === undefined || nextBucket === undefined) {
       overflow = true;
       break;
@@ -1623,6 +1649,7 @@ function nativeUsageOwners(
     "tool-result",
     "compaction",
     "branch-summary",
+    "recorded-usage",
   ] as const) {
     const values = lines
       .filter((line) => line.contributesToSession && line.bucket === bucket)
@@ -1639,6 +1666,7 @@ function compositionBucket(bucket: UsageBucket): keyof UsageComposition {
   if (bucket === "generation") return "generations";
   if (bucket === "tool-result") return "toolResults";
   if (bucket === "branch-summary") return "branchSummaries";
+  if (bucket === "recorded-usage") return "recordedUsage";
   return "compactions";
 }
 
@@ -1700,6 +1728,13 @@ function readUsagePresence(entries: readonly SessionEntry[]): UsagePresence {
     invalidUsage: new Set(),
   };
   for (const entry of entries) {
+    if (
+      entry.type === "usage" &&
+      isRecord(entry.usage) &&
+      readUsage(entry.usage) === undefined
+    ) {
+      presence.invalidUsage.add(`recorded-usage\u0000${entry.id}`);
+    }
     if (entry.type === "message" && isRecord(entry.message)) {
       const message = entry.message;
       if (message.role === "assistant") {
@@ -1786,6 +1821,7 @@ function compositionEqual(
     composition.toolResults,
     composition.compactions,
     composition.branchSummaries,
+    composition.recordedUsage ?? zeroUsage(),
   ]) {
     const next = safeAdd(total, bucket);
     if (next === undefined) return false;

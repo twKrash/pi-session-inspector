@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
-  readFile,
   readdir,
+  readFile,
   rename,
   rm,
+  rmdir,
   stat,
   unlink,
   writeFile,
@@ -20,7 +21,12 @@ import {
 } from "node:path";
 
 import type { Scope } from "../core/events.ts";
-import { serializeRangeQuery, type RangeIntent } from "./range.ts";
+import {
+  isPiSessionFile,
+  refusePiSessionAncestor,
+  refusePiSessionFile,
+} from "../safety/pi-session-file.ts";
+import { type RangeIntent, serializeRangeQuery } from "./range.ts";
 
 const MAX_CACHE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_BYTES = 100 * 1024 * 1024;
@@ -46,20 +52,25 @@ export async function cleanReportCache(
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const explicitNames = await readExplicitOutputNames(directory);
-    const files = await Promise.all(
-      entries
-        .filter(
-          (entry) =>
-            entry.isFile() &&
-            entry.name !== EXPLICIT_OUTPUTS_FILE &&
-            !explicitNames.has(entry.name),
-        )
-        .map(async (entry) => {
-          const path = join(directory, entry.name);
-          const info = await stat(path);
-          return { path, mtimeMs: info.mtimeMs, size: info.size };
-        }),
-    );
+    const files = (
+      await Promise.all(
+        entries
+          .filter(
+            (entry) =>
+              entry.isFile() &&
+              entry.name !== EXPLICIT_OUTPUTS_FILE &&
+              !explicitNames.has(entry.name),
+          )
+          .map(async (entry) => {
+            const path = join(directory, entry.name);
+            // A Pi session's bytes are not reclaimable: leave them out of the
+            // budget so they cannot make cleanup delete a fresh report.
+            if (await isPiSessionFile(path)) return undefined;
+            const info = await stat(path);
+            return { path, mtimeMs: info.mtimeMs, size: info.size };
+          }),
+      )
+    ).filter((file) => file !== undefined);
     files.sort(
       (left, right) =>
         left.mtimeMs - right.mtimeMs || left.path.localeCompare(right.path),
@@ -70,6 +81,7 @@ export async function cleanReportCache(
         now.getTime() - file.mtimeMs > MAX_CACHE_AGE_MS ||
         total > MAX_CACHE_BYTES
       ) {
+        if (await isPiSessionFile(file.path)) continue;
         await unlink(file.path);
         total -= file.size;
       }
@@ -142,13 +154,12 @@ export function generatedSnapshotPath(
 
 /**
  * Whether one explicit report destination may be written: a user-owned file
- * that carries the report's own `extension` and never names Pi's persisted
- * session source (AGENTS.md invariant 1). Pi keeps every session source as a
- * `.jsonl` path, so requiring a `.json` JSON export or a `.html` snapshot
- * refuses one directly in either mode; a snapshot additionally stays outside
- * Pi's session directory, where those sources live. Lexical resolution only:
- * nothing here reads, creates, or writes, so a refusal can never touch the
- * destination.
+ * that carries the report's own `extension`; a snapshot additionally stays
+ * outside Pi's session directory. This is an output-format and directory
+ * policy only: Pi may keep a session at any path, so protecting an existing
+ * Pi session file is the content guard in writeReportOutput (AGENTS.md
+ * invariant 1). Lexical resolution only: nothing here reads, creates, or
+ * writes.
  */
 export function isExplicitReportOutput(
   output: string,
@@ -157,8 +168,7 @@ export function isExplicitReportOutput(
 ): boolean {
   const resolved = resolve(output);
   if (!resolved.toLowerCase().endsWith(`.${extension}`)) return false;
-  // A `.json` export can never be a session source, so only the artifact
-  // destination takes the extra directory rule.
+  // Only the artifact destination takes the extra directory rule.
   if (extension === "json") return true;
   const inside = relative(resolve(sessionDirectory), resolved);
   if (inside === "") return false;
@@ -191,6 +201,11 @@ export async function writeReportOutput({
     ) {
       return undefined;
     }
+
+    // Before any directory is created. The cache directory is checked on its own
+    // because `dirname(path)` can resolve elsewhere when the raw path has `..`.
+    refusePiSessionAncestor(dirname(path));
+    if (isCacheFile) refusePiSessionAncestor(cacheDirectory);
 
     const write = async (): Promise<string | undefined> => {
       if (!explicit) {
@@ -234,6 +249,7 @@ async function writeFileAtomically(
       mode: 0o600,
       flag: "wx",
     });
+    await refusePiSessionFile(destination);
     await rename(temporary, destination);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
@@ -244,14 +260,19 @@ async function writeFileAtomically(
 async function readExplicitOutputNames(
   directory: string,
 ): Promise<Set<string>> {
+  const registry = join(directory, EXPLICIT_OUTPUTS_FILE);
+  // Never copy a Pi session's lines into a registry or temporary file. The
+  // read follows a symlink, so the check must too.
+  if (await isPiSessionFile(registry))
+    throw new TypeError("refusing to read a Pi session file as a registry");
   try {
-    const source = await readFile(
-      join(directory, EXPLICIT_OUTPUTS_FILE),
-      "utf8",
-    );
+    const source = await readFile(registry, "utf8");
     return new Set(source.split("\n").filter(isSafeFileName));
-  } catch {
-    return new Set();
+  } catch (error) {
+    // Only an absent registry means "no explicit exports"; an unreadable one
+    // must stop cleanup rather than let it delete caller-owned exports.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw error;
   }
 }
 
@@ -263,11 +284,17 @@ async function rememberExplicitOutput(
   names.add(basename(path));
   const registry = join(directory, EXPLICIT_OUTPUTS_FILE);
   const temporary = `${registry}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${[...names].sort().join("\n")}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await rename(temporary, registry);
+  try {
+    await writeFile(temporary, `${[...names].sort().join("\n")}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await refusePiSessionFile(registry);
+    await rename(temporary, registry);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Serializes registry reads and writes across Inspector processes. */
@@ -315,6 +342,9 @@ async function publishCacheLock(
   const stagingDirectory = `${lockDirectory}.pending-${randomUUID()}`;
   let published = false;
   try {
+    // The rename publishes a directory and its owner file at paths Pi may hold.
+    refusePiSessionAncestor(lockDirectory);
+    await refusePiSessionFile(join(lockDirectory, CACHE_LOCK_OWNER_FILE));
     await mkdir(stagingDirectory, { mode: 0o700 });
     await writeFile(
       join(stagingDirectory, CACHE_LOCK_OWNER_FILE),
@@ -364,15 +394,20 @@ async function recoverStaleCacheLock(
   try {
     if ((await readFile(ownerPath, "utf8")) !== observedOwner) return;
     if (!isStaleDeadCacheLock(parseCacheLockOwner(observedOwner))) return;
+    // Never rename away a lock directory that holds anything but the owner record.
+    if (
+      (await readdir(lockDirectory)).some(
+        (name) => name !== CACHE_LOCK_OWNER_FILE,
+      )
+    )
+      return;
     const staleDirectory = `${lockDirectory}.stale-${randomUUID()}`;
     await rename(lockDirectory, staleDirectory);
-    await rm(staleDirectory, { force: true, recursive: true });
+    await removeLockDirectory(staleDirectory);
   } catch {
     // A changed, malformed, or inaccessible lock is never removed.
   } finally {
-    await rm(ownedClaimDirectory, { force: true, recursive: true }).catch(
-      () => undefined,
-    );
+    await removeLockDirectory(ownedClaimDirectory).catch(() => undefined);
   }
 }
 
@@ -408,10 +443,16 @@ async function removeOwnedCacheLock(
   try {
     const ownerPath = join(lockDirectory, CACHE_LOCK_OWNER_FILE);
     if ((await readFile(ownerPath, "utf8")) !== JSON.stringify(owner)) return;
-    await rm(lockDirectory, { force: true, recursive: true });
+    await removeLockDirectory(lockDirectory);
   } catch {
     // Cache cleanup is best effort and must never surface through a Pi command.
   }
+}
+
+/** Lock directories hold only the owner record; any other content is not ours and is left in place. */
+async function removeLockDirectory(directory: string): Promise<void> {
+  await rm(join(directory, CACHE_LOCK_OWNER_FILE), { force: true });
+  await rmdir(directory);
 }
 
 function isStaleDeadCacheLock(owner: CacheLockOwner): boolean {

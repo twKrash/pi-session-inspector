@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { registerSessionStartTracking } from "../../src/pi/session-start.ts";
+import { isPiSessionFile } from "../../src/safety/pi-session-file.ts";
 
 type SessionManager = {
   getSessionId(): string;
@@ -29,15 +31,7 @@ type Register = (
 ) => void;
 
 async function loadRegister(): Promise<Register | undefined> {
-  try {
-    return (
-      await import(
-        new URL("../../src/pi/session-start.ts", import.meta.url).href
-      )
-    ).registerSessionStartTracking;
-  } catch {
-    return undefined;
-  }
+  return registerSessionStartTracking as unknown as Register;
 }
 
 test("starts tracking from public session context without reading event payload", async () => {
@@ -130,7 +124,7 @@ test("passes a synchronous captured session ID and file revalidation to tracking
   assert.equal(revalidate(), false);
 });
 
-test("admits only a JSONL file directly inside Pi's public session directory", async () => {
+test("admits Pi-supplied external and non-JSONL session files", async () => {
   const registerSessionStartTracking = await loadRegister();
   assert.ok(registerSessionStartTracking);
 
@@ -171,7 +165,55 @@ test("admits only a JSONL file directly inside Pi's public session directory", a
     },
   });
   await new Promise<void>((resolve) => setImmediate(resolve));
-  assert.equal(calls, 0);
+  assert.equal(calls, 2);
+});
+
+test("stores an in-directory file by basename, an external one by absolute path, and rejects a relative one", async () => {
+  const registerSessionStartTracking = await loadRegister();
+  assert.ok(registerSessionStartTracking);
+
+  let handler:
+    | ((
+        event: unknown,
+        context: { sessionManager: SessionManager },
+      ) => Promise<void>)
+    | undefined;
+  const sources: string[] = [];
+  registerSessionStartTracking(
+    {
+      on: (_event, registered) => {
+        handler = registered;
+      },
+      appendEntry: () => undefined,
+    },
+    "/agent/session-inspector/v1",
+    async ({ sourceFile }) => {
+      sources.push(sourceFile);
+      return true;
+    },
+  );
+
+  assert.ok(handler);
+  for (const file of [
+    "/sessions/in.jsonl",
+    "/other/ext.jsonl",
+    "/sessions/in.txt",
+    "relative/s.json",
+  ]) {
+    await handler(undefined, {
+      sessionManager: {
+        getSessionId: () => "session-1",
+        getSessionFile: () => file,
+        getSessionDir: () => "/sessions",
+      },
+    });
+  }
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(sources, [
+    "in.jsonl",
+    "/other/ext.jsonl",
+    "/sessions/in.txt",
+  ]);
 });
 
 test("does nothing for ephemeral sessions without a session file", async () => {
@@ -290,4 +332,37 @@ test("swallows session lookup and tracking failures", async () => {
       },
     }),
   );
+});
+
+test("reserves the captured session file so Inspector never creates it", async () => {
+  const registerSessionStartTracking = await loadRegister();
+  assert.ok(registerSessionStartTracking);
+  let handler:
+    | ((
+        event: unknown,
+        context: { sessionManager: SessionManager },
+      ) => Promise<void>)
+    | undefined;
+  registerSessionStartTracking(
+    {
+      on: (_event, registered) => {
+        handler = registered;
+      },
+      appendEntry: () => undefined,
+    },
+    "/agent/session-inspector/v1",
+    async () => true,
+  );
+  const file = "/agent/session-inspector/v1/reports/reserved-by-start.jsonl";
+  await handler?.(
+    {},
+    {
+      sessionManager: {
+        getSessionId: () => "reserved",
+        getSessionFile: () => file,
+        getSessionDir: () => "/agent/sessions",
+      },
+    },
+  );
+  assert.equal(await isPiSessionFile(file), true);
 });

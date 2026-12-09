@@ -75,8 +75,8 @@ import { type RecoveredWalRecord, recoverSession } from "./storage/recovery.ts";
 import { createWalWriter } from "./storage/wal.ts";
 import { loadCurrentView, loadInspectorBundle } from "./ui/bundle.ts";
 import { createCurrentTuiComponent } from "./ui/current-tui.ts";
-import { sessionInvalidationSignal } from "./ui/invalidation.ts";
 import { loadHistorySessionPage } from "./ui/history-page.ts";
+import { sessionInvalidationSignal } from "./ui/invalidation.ts";
 import { renderJson } from "./ui/json.ts";
 import { loadCurrentSessionReport } from "./ui/load-current.ts";
 import {
@@ -1501,10 +1501,10 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
             sessionEvidence: readHistorySessionEvidence,
           };
           if (command.mode === "snapshot") {
-            // An explicit destination is the user's own HTML export: refusing
-            // anything else before any read keeps a snapshot command unable to
-            // truncate Pi's session JSONL (AGENTS.md invariant 1). Generated
-            // cache paths never take this guard.
+            // An explicit destination must be the user's own HTML export in a
+            // directory outside Pi's. Existing Pi session files are protected
+            // by content when written (AGENTS.md invariant 1). Generated
+            // cache paths never take this check.
             if (
               command.output !== undefined &&
               !isExplicitReportOutput(
@@ -1623,8 +1623,8 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
             return;
           }
           // json: deterministic export, never opens a browser. An explicit
-          // destination is refused before any read or write so a JSON export
-          // can never name Pi's persisted session source (invariant 1).
+          // destination must be a `.json` file; existing Pi session files are
+          // protected by content when written (invariant 1).
           if (
             command.output !== undefined &&
             !isExplicitReportOutput(

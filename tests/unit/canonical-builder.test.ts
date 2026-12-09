@@ -1586,3 +1586,40 @@ test("caps canonical agent-run input at 256 distinct rows and keeps admitted upd
   assert.equal(result.session.agents[0]?.usage?.totalTokens, 300);
   assert.equal(result.session.health.joins.agentRuns, 256);
 });
+
+test("a standalone usage entry raises usage-invalid only when its usage is rejected", () => {
+  const countFor = (usage: unknown): number | undefined => {
+    const result = buildCanonicalSession({
+      parsed: parsed([
+        MARKER,
+        {
+          type: "usage",
+          id: "u1",
+          parentId: "marker",
+          timestamp: "2026-09-12T10:01:00.000Z",
+          usage,
+        },
+      ]),
+      scope: "tree",
+      leafId: null,
+      evidence: { atomic: [], folded: [] },
+    });
+    assert.equal(result.state, "ready");
+    if (result.state !== "ready") return undefined;
+    return projectEvidenceHealth(result.session).diagnostics.find(
+      (entry) => entry.code === "usage-invalid",
+    )?.count;
+  };
+  assert.equal(countFor({ totalTokens: "x" }), 1);
+  assert.equal(
+    countFor({
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    }),
+    undefined,
+  );
+});

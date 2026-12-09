@@ -6,6 +6,7 @@ import {
   readFile,
   readdir,
   rm,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -867,4 +868,69 @@ test("rejects a live timing row whose subjectId is not a bounded token", () => {
     ),
     undefined,
   );
+});
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+test("never appends to a Pi session that replaced the active WAL segment", async () => {
+  const createWalWriter = await loadWriter();
+  assert.ok(createWalWriter);
+  const root = await mkdtemp(join(tmpdir(), "inspector-wal-"));
+  try {
+    const writer = await createWalWriter({
+      root,
+      writerId: "writer-1",
+      now: () => new Date("2026-09-07T12:00:00.000Z"),
+    });
+    const event = (id: string) => ({
+      eventId: id,
+      timestamp: "2026-09-07T12:00:00.000Z",
+      kind: "tool-start",
+    });
+    writer.append(event("event-1"));
+    await writer.flush();
+    const segment = join(root, "wal", "writer-1", "2026-09-07.jsonl");
+    await writeFile(segment, PI_SESSION);
+    writer.append(event("event-2"));
+    await writer.flush();
+    assert.equal(await readFile(segment, "utf8"), PI_SESSION);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("never appends through a symlink that replaced the active WAL segment", async () => {
+  const createWalWriter = await loadWriter();
+  assert.ok(createWalWriter);
+  const root = await mkdtemp(join(tmpdir(), "inspector-wal-"));
+  try {
+    const writer = await createWalWriter({
+      root,
+      writerId: "writer-1",
+      now: () => new Date("2026-09-07T12:00:00.000Z"),
+    });
+    const event = (id: string) => ({
+      eventId: id,
+      timestamp: "2026-09-07T12:00:00.000Z",
+      kind: "tool-start",
+    });
+    writer.append(event("event-1"));
+    await writer.flush();
+    const target = join(root, "pi.jsonl");
+    await writeFile(target, PI_SESSION);
+    const segment = join(root, "wal", "writer-1", "2026-09-07.jsonl");
+    await rm(segment);
+    await symlink(target, segment);
+    writer.append(event("event-2"));
+    await writer.flush();
+    assert.equal(await readFile(target, "utf8"), PI_SESSION);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
 });

@@ -243,6 +243,7 @@ test("the session root is the report's native usage, and the model table is its 
     assert.ok(usage, "the fixture must publish the session's usage");
     const composition = report.composition;
     assert.equal(composition.available, true);
+    assert.equal(composition.reconciles, true);
 
     assert.equal(usage.totalTokens, SESSION_TOTAL_TOKENS);
     assert.equal(usage.cost, SESSION_TOTAL_COST);
@@ -512,10 +513,13 @@ test("the browser Tree and the static snapshot render the same session figures",
 
 test("the LLM tab's copy names each usage scope instead of implying one total", () => {
   const models = ENGLISH_CATALOG["models.note"];
-  // The model table is a generation slice; saying it is "native usage" invites
-  // reading the session total as native usage plus the child card.
   assert.equal(models.includes("generation"), true);
+  assert.equal(models.includes("recorded usage"), true);
   assert.equal(models.includes("session total"), true);
+  assert.equal(
+    ENGLISH_CATALOG["agents.tree.scope"].includes("recorded usage"),
+    true,
+  );
   const child = ENGLISH_CATALOG["metric.child.note"];
   assert.equal(child.includes("never added"), true);
   assert.equal(child.includes("tool-result"), true);

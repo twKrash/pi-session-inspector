@@ -4,8 +4,43 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-09
+
+### Added
+
+- Count Pi 1.8 standalone usage entries in session, history, and daily reports
+  without inventing model generations or double-counting child usage.
+
+### Changed
+
+- Sessions stored outside Pi's default session directory, at any path or
+  extension, are tracked from Pi's supplied session file. New tracking records
+  a version 3 manifest holding that file's absolute path as private Inspector
+  state (ADR 0029); existing version 2 basename manifests keep resolving
+  against the current Pi directory. An older Inspector cannot read version 3
+  manifests, so downgrading hides those sessions from history.
+- A hard link to a Pi session is now refused as an export destination, since
+  it cannot be told from the session itself; a symbolic link is still replaced
+  as a link. Report-cache cleanup still removes old files by age and never
+  removes a Pi session file. Pi's live session path is also reserved for the
+  life of the process, so no Inspector writer can create, replace, append
+  through or occupy it with a directory before Pi writes the file (ADR 0029).
+
+### Fixed
+
+- Use Pi's supplied session file for current-session tracking and reporting,
+  including sessions stored outside the default session directory.
+
 ### Security
 
+- Tracking refuses a Pi session file that lives inside Inspector's own
+  storage.
+- Inspector never replaces, appends to, re-modes or deletes a Pi session
+  file, wherever Pi keeps it. Before it replaces or appends to an existing
+  file (exports, the report cache, the inventory snapshot, checkpoints,
+  tracking manifests, history recovery, the debug log) it reads the file's
+  header and skips the write when it is a Pi session. Replacing a symlink
+  replaces the link, not its target; a hard link to a session is refused.
 - The release workflow checks out `refs/tags/<tag>`, so a manual run that
   names a branch fails before publishing instead of qualifying that branch.
 
