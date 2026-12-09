@@ -23,6 +23,7 @@ import {
 import type { Scope } from "../core/events.ts";
 import {
   isPiSessionFile,
+  refusePiSessionAncestor,
   refusePiSessionFile,
 } from "../safety/pi-session-file.ts";
 import { type RangeIntent, serializeRangeQuery } from "./range.ts";
@@ -51,20 +52,25 @@ export async function cleanReportCache(
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const explicitNames = await readExplicitOutputNames(directory);
-    const files = await Promise.all(
-      entries
-        .filter(
-          (entry) =>
-            entry.isFile() &&
-            entry.name !== EXPLICIT_OUTPUTS_FILE &&
-            !explicitNames.has(entry.name),
-        )
-        .map(async (entry) => {
-          const path = join(directory, entry.name);
-          const info = await stat(path);
-          return { path, mtimeMs: info.mtimeMs, size: info.size };
-        }),
-    );
+    const files = (
+      await Promise.all(
+        entries
+          .filter(
+            (entry) =>
+              entry.isFile() &&
+              entry.name !== EXPLICIT_OUTPUTS_FILE &&
+              !explicitNames.has(entry.name),
+          )
+          .map(async (entry) => {
+            const path = join(directory, entry.name);
+            // A Pi session's bytes are not reclaimable: leave them out of the
+            // budget so they cannot make cleanup delete a fresh report.
+            if (await isPiSessionFile(path)) return undefined;
+            const info = await stat(path);
+            return { path, mtimeMs: info.mtimeMs, size: info.size };
+          }),
+      )
+    ).filter((file) => file !== undefined);
     files.sort(
       (left, right) =>
         left.mtimeMs - right.mtimeMs || left.path.localeCompare(right.path),
@@ -195,6 +201,11 @@ export async function writeReportOutput({
     ) {
       return undefined;
     }
+
+    // Before any directory is created. The cache directory is checked on its own
+    // because `dirname(path)` can resolve elsewhere when the raw path has `..`.
+    refusePiSessionAncestor(dirname(path));
+    if (isCacheFile) refusePiSessionAncestor(cacheDirectory);
 
     const write = async (): Promise<string | undefined> => {
       if (!explicit) {

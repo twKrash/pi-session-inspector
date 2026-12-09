@@ -813,3 +813,45 @@ test("the session view splits model tokens only when no recorded usage exists", 
     false,
   );
 });
+
+test("never reports a file path used as a recorded usage provider or model label", () => {
+  const entry = (id: string, provider: string, model: string) => ({
+    type: "usage",
+    id,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    provider,
+    model,
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+  });
+  const source = [
+    {
+      type: "session",
+      version: 3,
+      id: "labels",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/f",
+    },
+    entry(
+      "u1",
+      "/home/alice/private-client/runner",
+      "C:\\Users\\alice\\m.gguf",
+    ),
+    entry("u2", "~/models", "anthropic/claude-x"),
+  ]
+    .map((e) => JSON.stringify(e))
+    .join("\n");
+  const session = parseSessionJsonl(source);
+  const json = renderJson(
+    toSessionReport(reduceEntries(session.id, session.entries)),
+  );
+  assert.equal(json.includes("alice"), false);
+  assert.equal(json.includes("anthropic/claude-x"), true);
+});

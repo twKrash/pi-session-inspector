@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { reservePiSessionPath } from "../../src/safety/pi-session-file.ts";
 import {
   createTrackingStorage,
   isTrackingSourcePath,
@@ -383,5 +384,49 @@ test("never replaces a Pi session file at a manifest path", async () => {
     }
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("refuses a source at the session directory before creating any directory there", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-early-"));
+  try {
+    const root = join(parent, "missing-root");
+    const source = join(root, "sessions", "s1");
+    await assert.rejects(
+      createTrackingStorage({
+        root,
+        sessionId: "s1",
+        sourceFile: source,
+        appendEntry: () => assert.fail("no marker on refusal"),
+      }).writePending("s1"),
+      TypeError,
+    );
+    await assert.rejects(access(source), { code: "ENOENT" });
+  } finally {
+    await rm(parent, { recursive: true, force: true });
+  }
+});
+
+test("refuses a dangling Pi link whose target is the session directory before creating it", async () => {
+  const parent = await mkdtemp(join(tmpdir(), "inspector-tracking-link-"));
+  try {
+    const root = join(parent, "inspector");
+    await mkdir(root);
+    const target = join(root, "sessions", "s1");
+    const opened = join(parent, "opened.dat");
+    await symlink(target, opened);
+    reservePiSessionPath(opened);
+    await assert.rejects(
+      createTrackingStorage({
+        root,
+        sessionId: "s1",
+        sourceFile: opened,
+        appendEntry: () => assert.fail("no marker on refusal"),
+      }).writePending("s1"),
+      TypeError,
+    );
+    await assert.rejects(access(target), { code: "ENOENT" });
+  } finally {
+    await rm(parent, { recursive: true, force: true });
   }
 });

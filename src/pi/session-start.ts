@@ -1,3 +1,4 @@
+import { reservePiSessionPath } from "../safety/pi-session-file.ts";
 import { basename, dirname, join } from "node:path";
 
 import {
@@ -127,6 +128,7 @@ export function registerSessionStartTracking(
           return Promise.resolve();
         }
         sessionFile = capturedFile;
+        reservePiSessionPath(capturedFile);
         sessionDirectory = context.sessionManager.getSessionDir();
         const name = basename(sessionFile);
         sourceFile =

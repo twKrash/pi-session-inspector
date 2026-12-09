@@ -411,11 +411,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+const LEADING_PATH = /^(?:~?[\\/]|[A-Za-z]:[\\/])/;
+
 function reportLabel(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback;
   if (
     encoder.encode(value).byteLength > MAX_REPORT_LABEL_BYTES ||
-    secretLikeValue(value)
+    secretLikeValue(value) ||
+    // A local model served from a file path must not put that path in a report.
+    LEADING_PATH.test(value)
   ) {
     return REDACTED;
   }

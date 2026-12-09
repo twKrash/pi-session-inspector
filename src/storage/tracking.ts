@@ -14,7 +14,10 @@ import {
 
 import { isSafeSessionId } from "../core/session-id.ts";
 import type { TrackingStorage } from "../pi/tracking.ts";
-import { refusePiSessionFile } from "../safety/pi-session-file.ts";
+import {
+  refusePiSessionAncestor,
+  refusePiSessionFile,
+} from "../safety/pi-session-file.ts";
 
 export { isSafeSessionId as isTrackingSessionId } from "../core/session-id.ts";
 
@@ -129,7 +132,7 @@ async function refuseSourceInsideInspectorRoot(
   locations: readonly string[],
   root: string,
 ): Promise<void> {
-  const roots = [resolve(root), await realpath(root)];
+  const roots = [resolve(root), await resolveThroughExistingAncestor(root)];
   for (const location of locations) {
     if (!isAbsolute(location)) continue;
     const candidates = [
@@ -204,8 +207,9 @@ export function createTrackingStorage({
   return {
     async writePending(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
-      await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
       await refuseSourceInsideInspectorRoot(owned, root);
+      refusePiSessionAncestor(sessionDirectory);
+      await mkdir(sessionDirectory, { recursive: true, mode: 0o700 });
       // Rename replaces the pending entry itself, so a symlink or hard link
       // there can never redirect the write onto a Pi session file.
       const temporary = `${pendingPath}.${process.pid}.${randomUUID()}.tmp`;

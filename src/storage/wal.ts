@@ -3,6 +3,7 @@ import { appendFile, mkdir, open, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { validateTelemetry } from "../pi/telemetry.js";
+import { isPiSessionFile } from "../safety/pi-session-file.ts";
 
 const ASCII_TOKEN = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
 const MAX_TOKEN_LENGTH = 128;
@@ -106,7 +107,12 @@ export async function createWalWriter({
   root,
   writerId,
   now,
-  write = (path, data) => appendFile(path, data, "utf8"),
+  write = async (path, data) => {
+    // Append follows a symlink, so check the target; a refusal disables this writer.
+    if (await isPiSessionFile(path))
+      throw new TypeError("refusing to append to a Pi session file");
+    await appendFile(path, data, "utf8");
+  },
   onSegmentRotation,
   onFlushed,
 }: {

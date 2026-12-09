@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { registerSessionStartTracking } from "../../src/pi/session-start.ts";
+import { isPiSessionFile } from "../../src/safety/pi-session-file.ts";
 
 type SessionManager = {
   getSessionId(): string;
@@ -331,4 +332,37 @@ test("swallows session lookup and tracking failures", async () => {
       },
     }),
   );
+});
+
+test("reserves the captured session file so Inspector never creates it", async () => {
+  const registerSessionStartTracking = await loadRegister();
+  assert.ok(registerSessionStartTracking);
+  let handler:
+    | ((
+        event: unknown,
+        context: { sessionManager: SessionManager },
+      ) => Promise<void>)
+    | undefined;
+  registerSessionStartTracking(
+    {
+      on: (_event, registered) => {
+        handler = registered;
+      },
+      appendEntry: () => undefined,
+    },
+    "/agent/session-inspector/v1",
+    async () => true,
+  );
+  const file = "/agent/session-inspector/v1/reports/reserved-by-start.jsonl";
+  await handler?.(
+    {},
+    {
+      sessionManager: {
+        getSessionId: () => "reserved",
+        getSessionFile: () => file,
+        getSessionDir: () => "/agent/sessions",
+      },
+    },
+  );
+  assert.equal(await isPiSessionFile(file), true);
 });

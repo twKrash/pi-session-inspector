@@ -4,12 +4,25 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
-## [1.8.0] - 2026-12-07
+## [1.8.0] - 2026-12-09
 
 ### Added
 
 - Count Pi 1.8 standalone usage entries in session, history, and daily reports
   without inventing model generations or double-counting child usage.
+
+### Changed
+
+- Sessions stored outside Pi's default session directory, at any path or
+  extension, are tracked from Pi's supplied session file. New tracking records
+  a version 3 manifest holding that file's absolute path as private Inspector
+  state (ADR 0029); existing version 2 basename manifests keep resolving
+  against the current Pi directory. An older Inspector cannot read version 3
+  manifests, so downgrading hides those sessions from history.
+- A hard link to a Pi session is now refused as an export destination, since
+  it cannot be told from the session itself; a symbolic link is still replaced
+  as a link. Report-cache cleanup still removes old files by age and never
+  removes a Pi session file.
 
 ### Fixed
 

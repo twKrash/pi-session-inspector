@@ -493,7 +493,7 @@ type CheckpointEvidence = {
 
 Inventory observation freshness is normative. `observedAt` is the time of the **latest successful observation**, not the time the content last changed: the snapshot file, the in-memory mirror handed to the builder, and `aggregates.resourceCounts.observedAt` all carry the same observation instant when one is known; a later successful observation with byte-equivalent content advances `observedAt`; a failed observation leaves the previous value untouched and never advances it; `mtime` is never evidence time, never a freshness input, and never a retention input once `observedAt` exists. Retention measures inventory expiry against `observedAt`. The `inventory-observation-time-missing` diagnostic therefore signals genuinely instant-less inventory evidence (a legacy or otherwise observation-time-free snapshot); it is not a statement about the shape of the in-memory mirror, so a readable snapshot with a known instant must not raise it while the same report publishes a known `resourceCounts.observedAt`.
 
-Tracking: create pending session metadata; append native `session-inspector:tracking-start`; atomically promote metadata. Earliest valid marker establishes boundary. Pending state recovers marker/manifest crash. Missing entire analyzer root needs explicit repair scan—not normal discovery.
+Tracking: create pending session metadata; append native `session-inspector:tracking-start`; atomically promote metadata. Earliest valid marker establishes boundary. Pending state recovers marker/manifest crash. A session file Pi keeps outside `getSessionDir()` is recorded as a version 3 manifest with its private absolute path (ADR 0029); tracking refuses a session file inside the Inspector root. Missing entire analyzer root needs explicit repair scan—not normal discovery.
 
 Each process creates an immutable random writer ID, exclusively claims its active marker, then owns only matching WAL shard. Flush at 200 ms, 64 events, or 256 KiB; immediate on lifecycle boundary. Do not `fsync` each event. Queue cap is 1 MiB: shed coalescible data, record drop when possible, then disable writer. Process-crash durability is target; power-loss durability is not.
 
@@ -770,7 +770,7 @@ The Evidence Foundation (ADR 0016) is accepted only if all of the following hold
 25. TUI/JSON, the localhost UI API, and immutable snapshot HTML consume the same L2 DTO.
 26. Replaying unchanged sources yields byte-identical canonical JSON and reports.
 27. Adapter/storage failures never alter Pi execution.
-28. Inspector never mutates Pi JSONL except the tracking marker.
+28. Inspector never mutates Pi JSONL except the tracking marker. Before any Inspector write replaces, appends to, re-modes or deletes an existing file it reads the file's header and skips the write when it is a Pi session, wherever Pi keeps it (ADR 0029).
 29. Explicit skill invocation is a first-class fact while retained; pruned or overflow counts never fabricate invocation rows.
 30. Folded aggregate and retained atomic contributions are disjoint by cursor/seal boundary and are counted exactly once.
 31. Aggregate-only values are labelled, bounded, and never rendered as atomic detail or given a synthetic timestamp.

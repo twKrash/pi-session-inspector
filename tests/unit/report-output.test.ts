@@ -10,7 +10,9 @@ import {
   readdir,
   readFile,
   rm,
+  stat,
   symlink,
+  truncate,
   utimes,
   writeFile,
 } from "node:fs/promises";
@@ -25,6 +27,7 @@ import {
   generatedSnapshotPath,
   writeReportOutput,
 } from "../../src/ui/report-output.ts";
+import { reservePiSessionPath } from "../../src/safety/pi-session-file.ts";
 
 const execFile = promisify(execFileCallback);
 const reportOutputModule = new URL(
@@ -852,6 +855,137 @@ test("a symlinked registry that points at a Pi session is never copied or replac
       ),
       [".explicit-outputs"],
     );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a Pi session larger than the cache budget does not make cleanup delete a fresh report", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const session = join(cache, "pi.dat");
+    await writeFile(session, PI_SESSION);
+    await truncate(session, 101 * 1024 * 1024);
+    const report = join(cache, "fresh.html");
+    assert.equal(
+      await writeReportOutput({
+        path: report,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: false,
+      }),
+      report,
+    );
+    assert.equal(await readFile(report, "utf8"), "REPORT");
+    assert.equal((await stat(session)).size, 101 * 1024 * 1024);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("never creates a report at the current Pi session path that does not exist yet", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const future = join(cache, "global.json");
+    reservePiSessionPath(future);
+    assert.equal(
+      await writeReportOutput({
+        path: future,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: false,
+      }),
+      undefined,
+    );
+    await assert.rejects(access(future));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("never creates a directory where the current Pi session file will be written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const future = join(root, "pi-future.json");
+    reservePiSessionPath(future);
+    assert.equal(
+      await writeReportOutput({
+        path: join(future, "report.json"),
+        content: "REPORT",
+        cacheDirectory: join(root, "reports"),
+        explicit: true,
+      }),
+      undefined,
+    );
+    await assert.rejects(access(future));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("never creates the cache directory where the current Pi session file will be written", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "pi-future.dat");
+    reservePiSessionPath(cache);
+    assert.equal(
+      await writeReportOutput({
+        path: join(cache, "report.html"),
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: false,
+      }),
+      undefined,
+    );
+    await assert.rejects(access(cache));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a reserved but unused cache path does not block an export outside the cache", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reserved-cache");
+    reservePiSessionPath(cache);
+    const out = join(root, "unrelated.json");
+    assert.equal(
+      await writeReportOutput({
+        path: out,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      out,
+    );
+    await assert.rejects(access(cache));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("the used cache directory is refused even when the raw export path resolves its parent elsewhere", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    await mkdir(join(root, "real", "deep"), { recursive: true });
+    await symlink(join(root, "real", "deep"), join(root, "alias"));
+    const cache = join(root, "future");
+    reservePiSessionPath(cache);
+    assert.equal(
+      await writeReportOutput({
+        path: `${root}/alias/../future/report.json`,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      undefined,
+    );
+    await assert.rejects(access(cache));
+    await assert.rejects(access(join(root, "real", "future")));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
