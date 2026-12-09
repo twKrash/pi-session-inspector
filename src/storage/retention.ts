@@ -2,6 +2,7 @@ import { createReadStream, type Dir } from "node:fs";
 import { opendir, open, readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+import { isPiSessionFile } from "../safety/pi-session-file.ts";
 import { parseWalRecord } from "./recovery.js";
 import {
   readCheckpoint,
@@ -315,7 +316,9 @@ async function pruneWriter({
       )
         break;
       await remove(candidate.path);
-      await rm(`${candidate.path}.closed`, { force: true });
+      // The marker is Inspector's, but a Pi session placed there is not.
+      if (!(await isPiSessionFile(`${candidate.path}.closed`)))
+        await rm(`${candidate.path}.closed`, { force: true });
       deleted += 1;
     } catch {
       break;

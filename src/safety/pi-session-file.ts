@@ -76,8 +76,12 @@ function entryForm(path: string): string {
   return join(resolveLoose(dirname(full)), basename(full));
 }
 
-export function reservePiSessionPath(path: string | undefined): void {
-  if (path === undefined || !isAbsolute(path)) return;
+// The paths Pi opened. A parent alias or link on one can be retargeted later,
+// so every check re-resolves them and adds what they now point at; earlier
+// identities stay protected.
+const opened = new Set<string>();
+
+function reserveCurrent(path: string): void {
   const links: string[] = [];
   const target = resolveLoose(path, links);
   reservedTargets.add(target);
@@ -86,15 +90,28 @@ export function reservePiSessionPath(path: string | undefined): void {
     reservedEntries.add(entry);
 }
 
+export function reservePiSessionPath(path: string | undefined): void {
+  if (path === undefined || !isAbsolute(path)) return;
+  opened.add(path);
+  reserveCurrent(path);
+}
+
+const refreshReservations = (): void => {
+  for (const path of opened) reserveCurrent(path);
+};
+
 // A rename or unlink acts on the entry, so only the entry Pi opened, its target
 // and the links between them are protected; an unrelated link to the target is not.
-const isReservedEntry = (path: string): boolean =>
-  reservedEntries.has(entryForm(path));
+function isReservedEntry(path: string): boolean {
+  refreshReservations();
+  return reservedEntries.has(entryForm(path));
+}
 
 // A write in place or a directory creation follows links to the target.
 // The opened entry stays reserved if it is later replaced by a link elsewhere,
 // including when that entry is only traversed on the way to the target.
 function isReservedTarget(path: string): boolean {
+  refreshReservations();
   const links: string[] = [];
   const target = resolveLoose(absolute(path), links);
   return [target, entryForm(path), ...links].some((entry) =>

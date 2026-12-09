@@ -12,7 +12,12 @@ import {
   type Usage,
   type UsageComposition,
 } from "./events.ts";
-import { REDACTED, redactBoundedText, secretLikeValue } from "./redact.ts";
+import {
+  pathLikeValue,
+  REDACTED,
+  redactBoundedText,
+  secretLikeValue,
+} from "./redact.ts";
 import { roundCost } from "./rounding.ts";
 
 const zeroUsage: Usage = { totalTokens: 0, cost: 0 };
@@ -411,15 +416,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
-const LEADING_PATH = /^(?:~?[\\/]|[A-Za-z]:[\\/])/;
-
 function reportLabel(value: unknown, fallback: string): string {
   if (typeof value !== "string") return fallback;
   if (
     encoder.encode(value).byteLength > MAX_REPORT_LABEL_BYTES ||
     secretLikeValue(value) ||
     // A local model served from a file path must not put that path in a report.
-    LEADING_PATH.test(value)
+    pathLikeValue(value)
   ) {
     return REDACTED;
   }

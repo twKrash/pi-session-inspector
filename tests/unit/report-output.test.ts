@@ -990,3 +990,30 @@ test("the used cache directory is refused even when the raw export path resolves
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("never publishes the cache lock where the current Pi session file will be written", async () => {
+  for (const reserved of [
+    ".report-output.lock",
+    ".report-output.lock/owner.json",
+  ]) {
+    const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+    try {
+      const cache = join(root, "reports");
+      reservePiSessionPath(join(cache, reserved));
+      assert.equal(
+        await writeReportOutput({
+          path: join(cache, "fresh.html"),
+          content: "REPORT",
+          cacheDirectory: cache,
+          explicit: false,
+        }),
+        undefined,
+        reserved,
+      );
+      await assert.rejects(access(join(cache, reserved)), reserved);
+      await assert.rejects(access(join(cache, "fresh.html")), reserved);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+});

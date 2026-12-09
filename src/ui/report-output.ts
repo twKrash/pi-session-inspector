@@ -342,6 +342,9 @@ async function publishCacheLock(
   const stagingDirectory = `${lockDirectory}.pending-${randomUUID()}`;
   let published = false;
   try {
+    // The rename publishes a directory and its owner file at paths Pi may hold.
+    refusePiSessionAncestor(lockDirectory);
+    await refusePiSessionFile(join(lockDirectory, CACHE_LOCK_OWNER_FILE));
     await mkdir(stagingDirectory, { mode: 0o700 });
     await writeFile(
       join(stagingDirectory, CACHE_LOCK_OWNER_FILE),

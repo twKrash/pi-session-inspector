@@ -22,7 +22,9 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 - A hard link to a Pi session is now refused as an export destination, since
   it cannot be told from the session itself; a symbolic link is still replaced
   as a link. Report-cache cleanup still removes old files by age and never
-  removes a Pi session file.
+  removes a Pi session file. Pi's live session path is also reserved for the
+  life of the process, so no Inspector writer can create, replace, append
+  through or occupy it with a directory before Pi writes the file (ADR 0029).
 
 ### Fixed
 

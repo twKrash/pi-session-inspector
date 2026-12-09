@@ -36,7 +36,8 @@ session, the session history, or the global aggregate.
 > usage (they are not model generations, and child usage is still never added to
 > native totals); sessions Pi keeps outside its default session directory, at any
 > path or extension, are tracked and reported; and Inspector never replaces,
-> appends to or deletes a Pi session file, found by content wherever it lives.
+> appends to or deletes a Pi session file, found by content wherever it lives, and never
+> creates or occupies the live session path before Pi writes it.
 > Current-session, history, global, ledger, localhost UI,
 > in-Pi TUI, immutable HTML snapshots, deterministic JSON reports, the `mcp`
 > semantic integration, native token economics/cache accounting, and subagent

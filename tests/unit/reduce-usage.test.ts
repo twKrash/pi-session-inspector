@@ -855,3 +855,57 @@ test("never reports a file path used as a recorded usage provider or model label
   assert.equal(json.includes("alice"), false);
   assert.equal(json.includes("anthropic/claude-x"), true);
 });
+
+test("redacts relative, padded and embedded file paths used as recorded usage labels", () => {
+  const labels = [
+    "../private/provider",
+    "./private/local.gguf",
+    "..\\private\\model",
+    ".\\local.gguf",
+    " /home/fictional/private/model.gguf",
+    "\u0000/home/fictional/model",
+    "runner (/opt/models/x)",
+  ];
+  const usage = {
+    input: 1,
+    output: 1,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 2,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  };
+  const rows = labels.map((label, index) => ({
+    type: "usage",
+    id: `u${index}`,
+    parentId: null,
+    timestamp: "2026-01-01T00:00:01.000Z",
+    provider: label,
+    model: label,
+    usage,
+  }));
+  const source = [
+    {
+      type: "session",
+      version: 3,
+      id: "rel",
+      timestamp: "2026-01-01T00:00:00.000Z",
+      cwd: "/f",
+    },
+    ...rows,
+    {
+      ...rows[0],
+      id: "keep",
+      provider: "anthropic",
+      model: "anthropic/claude-x",
+    },
+  ]
+    .map((entry) => JSON.stringify(entry))
+    .join("\n");
+  const session = parseSessionJsonl(source);
+  const json = renderJson(
+    toSessionReport(reduceEntries(session.id, session.entries)),
+  );
+  for (const fragment of ["private", "fictional", "local.gguf", "/opt/models"])
+    assert.equal(json.includes(fragment), false, fragment);
+  assert.equal(json.includes("anthropic/claude-x"), true);
+});

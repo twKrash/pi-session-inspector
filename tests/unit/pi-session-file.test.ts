@@ -258,3 +258,36 @@ test("a reserved opened path stays protected when it is only traversed through a
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("a reservation follows its path when a parent alias or an intermediate link is retargeted later", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-guard-"));
+  try {
+    await mkdir(join(root, "old"));
+    await mkdir(join(root, "fresh"));
+    await symlink(join(root, "old"), join(root, "alias"));
+    reservePiSessionPath(join(root, "alias", "future.dat"));
+    await rm(join(root, "alias"));
+    await symlink(join(root, "fresh"), join(root, "alias"));
+    assert.throws(
+      () => refusePiSessionAncestor(join(root, "alias", "future.dat", "sub")),
+      TypeError,
+    );
+    // A sibling beside Pi's file through the same alias stays usable.
+    assert.doesNotThrow(() =>
+      refusePiSessionAncestor(join(root, "alias", "other")),
+    );
+    assert.equal(
+      await isPiSessionFile(join(root, "alias", "other.json")),
+      false,
+    );
+
+    await symlink(join(root, "target-a"), join(root, "mid.json"));
+    await symlink(join(root, "mid.json"), join(root, "opened.dat"));
+    reservePiSessionPath(join(root, "opened.dat"));
+    await rm(join(root, "mid.json"));
+    await symlink(join(root, "target-b"), join(root, "mid.json"));
+    assert.equal(await isPiSessionFile(join(root, "mid.json")), true);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -97,6 +97,11 @@ export function boundedDescription(
   return trimmed;
 }
 
+/** Whether `value` holds a path or `file://` fragment, after control characters are neutralised. */
+export function pathLikeValue(value: string): boolean {
+  return PATH_LIKE.test(stripControlCharacters(value));
+}
+
 function stripControlCharacters(value: string): string {
   let out = "";
   for (const char of value) {

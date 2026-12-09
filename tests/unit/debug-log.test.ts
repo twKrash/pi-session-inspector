@@ -16,6 +16,7 @@ import type { ReducedSession } from "../../src/core/events.ts";
 import { toSessionReport } from "../../src/core/reports.ts";
 import { MAX_DEBUG_LINE_BYTES } from "../../src/debug/events.ts";
 import { createDebugFileSink, MAX_DEBUG_BYTES } from "../../src/debug/file.ts";
+import { reservePiSessionPath } from "../../src/safety/pi-session-file.ts";
 import {
   configureDebugLog,
   debugLog,
@@ -397,6 +398,26 @@ test("the file sink never rotates onto a Pi session file", async () => {
     await settle();
     assert.equal(await readFile(rotated, "utf8"), PI_SESSION);
     assert.equal(await readFile(path, "utf8"), filler);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the file sink never creates the directory where the current Pi session file will be written", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-debug-"));
+  try {
+    const reservedDirectory = join(directory, "debug");
+    reservePiSessionPath(reservedDirectory);
+    const write = createDebugFileSink(join(reservedDirectory, "log.jsonl"));
+    write('{"component":"settings","event":"loaded","code":"ok"}\n');
+    // A sentinel on a safe path proves the refused chain had time to run.
+    const safe = createDebugFileSink(join(directory, "safe", "log.jsonl"));
+    safe('{"component":"settings","event":"loaded","code":"ok"}\n');
+    await waitFor(
+      async () => (await size(join(directory, "safe", "log.jsonl"))) > 0,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(existsSync(reservedDirectory), false);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }

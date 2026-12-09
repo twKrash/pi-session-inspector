@@ -2,6 +2,7 @@ import { appendFile, chmod, mkdir, rename, stat } from "node:fs/promises";
 import { dirname } from "node:path";
 import {
   isPiSessionFile,
+  refusePiSessionAncestor,
   refusePiSessionFile,
 } from "../safety/pi-session-file.ts";
 import { MAX_DEBUG_LINE_BYTES } from "./events.ts";
@@ -45,6 +46,8 @@ export function createDebugFileSink(path: string): DebugSink {
     pending = pending
       .then(async () => {
         const directory = dirname(path);
+        // A reserved, not-yet-created Pi session path must not become a directory.
+        refusePiSessionAncestor(directory);
         await mkdir(directory, { recursive: true, mode: 0o700 });
         // Pi may name its session file anywhere, including here, and it can
         // replace the log after priming: check the live path on every write so

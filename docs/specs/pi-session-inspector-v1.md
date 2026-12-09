@@ -770,7 +770,7 @@ The Evidence Foundation (ADR 0016) is accepted only if all of the following hold
 25. TUI/JSON, the localhost UI API, and immutable snapshot HTML consume the same L2 DTO.
 26. Replaying unchanged sources yields byte-identical canonical JSON and reports.
 27. Adapter/storage failures never alter Pi execution.
-28. Inspector never mutates Pi JSONL except the tracking marker. Before any Inspector write replaces, appends to, re-modes or deletes an existing file it reads the file's header and skips the write when it is a Pi session, wherever Pi keeps it (ADR 0029).
+28. Inspector never mutates Pi JSONL except the tracking marker. Before any Inspector write replaces, appends to, re-modes or deletes an existing file it reads the file's header and skips the write when it is a Pi session, wherever Pi keeps it. The live session path is also reserved at session start, so a not-yet-created Pi file is never created, replaced or turned into a directory (ADR 0029).
 29. Explicit skill invocation is a first-class fact while retained; pruned or overflow counts never fabricate invocation rows.
 30. Folded aggregate and retained atomic contributions are disjoint by cursor/seal boundary and are counted exactly once.
 31. Aggregate-only values are labelled, bounded, and never rendered as atomic detail or given a synthetic timestamp.
