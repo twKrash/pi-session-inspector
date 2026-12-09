@@ -12,17 +12,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { MAX_DEBUG_BYTES, createDebugFileSink } from "../../src/debug/file.ts";
+import type { ReducedSession } from "../../src/core/events.ts";
+import { toSessionReport } from "../../src/core/reports.ts";
 import { MAX_DEBUG_LINE_BYTES } from "../../src/debug/events.ts";
+import { createDebugFileSink, MAX_DEBUG_BYTES } from "../../src/debug/file.ts";
 import {
   configureDebugLog,
   debugLog,
   debugLogEnabled,
   resetDebugLog,
 } from "../../src/debug/log.ts";
-import { toSessionReport } from "../../src/core/reports.ts";
 import { renderJson } from "../../src/ui/json.ts";
-import type { ReducedSession } from "../../src/core/events.ts";
 
 /** Runs `body` with a capturing sink, restoring the default state afterwards. */
 function withSink(body: (lines: string[]) => void): void {
@@ -329,3 +329,71 @@ async function waitFor(check: () => Promise<boolean>): Promise<void> {
   }
   throw new Error("condition never held");
 }
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+
+test("the file sink never appends to or re-modes a Pi session file, even after priming", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-debug-"));
+  try {
+    const path = join(directory, "session-1.jsonl");
+    await writeFile(path, PI_SESSION, { mode: 0o644 });
+    const write = createDebugFileSink(path);
+    write("line\n");
+    await settle();
+    assert.equal(await readFile(path, "utf8"), PI_SESSION);
+    assert.equal((await stat(path)).mode & 0o777, 0o644);
+
+    // The log is primed, then Pi's session replaces it: the next line must not land there.
+    await rm(path);
+    const primed = createDebugFileSink(path);
+    primed("first\n");
+    await waitFor(async () => (await size(path)) > 0);
+    await rm(path);
+    await writeFile(path, PI_SESSION);
+    primed("second\n");
+    await settle();
+    assert.equal(await readFile(path, "utf8"), PI_SESSION);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the file sink rotates a full log when nothing protected is in the way", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-debug-"));
+  try {
+    const path = join(directory, "session-1.jsonl");
+    const filler = "x".repeat(MAX_DEBUG_BYTES - 3);
+    await writeFile(path, filler);
+    createDebugFileSink(path)("next\n");
+    await waitFor(async () => (await readFile(path, "utf8")) === "next\n");
+    assert.equal(await readFile(`${path}.1`, "utf8"), filler);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("the file sink never rotates onto a Pi session file", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-debug-"));
+  try {
+    const path = join(directory, "session-1.jsonl");
+    const rotated = `${path}.1`;
+    const filler = "x".repeat(MAX_DEBUG_BYTES - 3);
+    await writeFile(path, filler);
+    await writeFile(rotated, PI_SESSION);
+    const write = createDebugFileSink(path);
+    write("next\n");
+    await settle();
+    assert.equal(await readFile(rotated, "utf8"), PI_SESSION);
+    assert.equal(await readFile(path, "utf8"), filler);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

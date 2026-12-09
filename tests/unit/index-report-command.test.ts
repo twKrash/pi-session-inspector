@@ -650,12 +650,9 @@ test("snapshot writes exactly its requested target as one static document and ne
     // target's file.
     assert.deepEqual(
       (await readdir(harness.cache)).sort(),
-      [
-        ".generated-outputs",
-        ...[currentPath, historyPath, globalPath, sessionPath].map((path) =>
-          basename(path),
-        ),
-      ].sort(),
+      [currentPath, historyPath, globalPath, sessionPath]
+        .map((path) => basename(path))
+        .sort(),
     );
 
     // The atomic session target accepts no scope or range: the grammar refuses
@@ -668,7 +665,7 @@ test("snapshot writes exactly its requested target as one static document and ne
       await harness.handler()(args, harness.context({ mode: "interactive" }));
       assert.match(harness.notices.at(-1) ?? "", /usage|invalid|help/i, args);
     }
-    assert.equal((await readdir(harness.cache)).length, 5);
+    assert.equal((await readdir(harness.cache)).length, 4);
 
     // A manifest no root declares is a bounded refusal, not a document.
     await harness.handler()(
@@ -676,7 +673,7 @@ test("snapshot writes exactly its requested target as one static document and ne
       harness.context({ mode: "interactive" }),
     );
     assert.match(harness.notices.at(-1) ?? "", /unavailable/i);
-    assert.equal((await readdir(harness.cache)).length, 5);
+    assert.equal((await readdir(harness.cache)).length, 4);
 
     assert.equal(
       harness.notices.some((notice) =>
@@ -919,10 +916,7 @@ test("snapshot replaces a filesystem alias to the Pi session source instead of t
     // The lexical refusal above cannot see this: only replacing the destination
     // directory entry keeps the source inode (and its bytes) intact.
     const aliasKinds: Array<[string, (destination: string) => Promise<void>]> =
-      [
-        ["hard-link", (destination) => link(harness.sessionFile, destination)],
-        ["symlink", (destination) => symlink(harness.sessionFile, destination)],
-      ];
+      [["symlink", (destination) => symlink(harness.sessionFile, destination)]];
     let checked = 0;
     for (const [kind, createAlias] of aliasKinds) {
       const destination = join(harness.directory, `${kind}-alias.html`);
@@ -971,12 +965,6 @@ test("snapshot replaces a filesystem alias to the Pi session source instead of t
         true,
         kind,
       );
-      if (kind === "hard-link")
-        assert.notEqual(
-          replaced.ino,
-          (await stat(harness.sessionFile)).ino,
-          kind,
-        );
       assert.equal(await countFiles(harness.cache), 0, kind);
     }
     assert.ok(checked > 0, "no alias kind was creatable");
@@ -1025,45 +1013,6 @@ test("legacy syntax and removed flags return usage instead of the generic messag
       assert.match(text, /help/i, args);
       assert.equal(harness.opens.length, 0, args);
     }
-  } finally {
-    await harness.cleanup();
-  }
-});
-
-test("exports never replace current or stored arbitrary Pi session paths", async () => {
-  const harness = await createHarness();
-  try {
-    await writeSessionManifest(harness);
-    for (const [mode, extension] of [
-      ["json", "json"],
-      ["snapshot current --no-open", "html"],
-    ] as const) {
-      const source = join(harness.directory, `active.${extension}`);
-      await writeFile(source, SESSION_SOURCE);
-      await harness.handler()(
-        `${mode} --output ${JSON.stringify(source)}`,
-        harness.context({ mode: "interactive", sessionFile: source }),
-      );
-      assert.equal(await readFile(source, "utf8"), SESSION_SOURCE);
-    }
-    const stored = join(harness.directory, "stored.json");
-    await writeFile(stored, SESSION_SOURCE);
-    const directory = join(harness.root, "sessions", "stored");
-    await mkdir(directory, { recursive: true });
-    await writeFile(
-      join(directory, "meta.json"),
-      JSON.stringify({
-        schemaVersion: 3,
-        sessionId: "stored",
-        sourceFile: stored,
-        state: "tracking",
-      }),
-    );
-    await harness.handler()(
-      `json --output ${JSON.stringify(stored)}`,
-      harness.context({ mode: "interactive" }),
-    );
-    assert.equal(await readFile(stored, "utf8"), SESSION_SOURCE);
   } finally {
     await harness.cleanup();
   }
@@ -1130,10 +1079,7 @@ test("json refuses a destination that could overwrite Pi session authority", asy
     // session-source destination: the write replaces the alias atomically, so
     // the source inode and its bytes survive.
     const aliasKinds: Array<[string, (destination: string) => Promise<void>]> =
-      [
-        ["hard-link", (destination) => link(harness.sessionFile, destination)],
-        ["symlink", (destination) => symlink(harness.sessionFile, destination)],
-      ];
+      [["symlink", (destination) => symlink(harness.sessionFile, destination)]];
     let checked = 0;
     for (const [kind, createAlias] of aliasKinds) {
       const destination = join(harness.directory, `${kind}-alias.json`);
@@ -1169,12 +1115,6 @@ test("json refuses a destination that could overwrite Pi session authority", asy
         18,
         kind,
       );
-      if (kind === "hard-link")
-        assert.notEqual(
-          (await stat(destination)).ino,
-          (await stat(harness.sessionFile)).ino,
-          kind,
-        );
     }
     assert.ok(checked > 0, "no alias kind was creatable");
   } finally {
@@ -2586,3 +2526,60 @@ test(
     );
   },
 );
+
+test("exports never replace a Pi session file, whatever its path or extension", async () => {
+  const harness = await createHarness();
+  try {
+    await writeSessionManifest(harness);
+    for (const [mode, extension] of [
+      ["json", "json"],
+      ["snapshot current --no-open", "html"],
+    ] as const) {
+      // The current session, and one Inspector has never seen: both are
+      // recognised by their header, not by a recorded path.
+      const current = join(harness.directory, `active.${extension}`);
+      const unseen = join(harness.directory, `unseen.${extension}`);
+      await writeFile(current, SESSION_SOURCE);
+      await writeFile(unseen, SESSION_SOURCE);
+      await harness.handler()(
+        `${mode} --output ${JSON.stringify(current)}`,
+        harness.context({ mode: "interactive", sessionFile: current }),
+      );
+      await harness.handler()(
+        `${mode} --output ${JSON.stringify(unseen)}`,
+        harness.context({ mode: "interactive" }),
+      );
+      assert.equal(await readFile(current, "utf8"), SESSION_SOURCE);
+      assert.equal(await readFile(unseen, "utf8"), SESSION_SOURCE);
+    }
+  } finally {
+    await harness.cleanup();
+  }
+});
+
+test("an export destination that is a hard link to a Pi session file is refused", async () => {
+  const harness = await createHarness();
+  try {
+    // A hard link cannot be told from the session path itself, so replacing
+    // it could drop the path Pi appends to.
+    const destination = join(harness.directory, "hard-link-alias.json");
+    try {
+      await link(harness.sessionFile, destination);
+    } catch (error) {
+      assert.equal(isAliasUnsupported(error), true, String(error));
+      return;
+    }
+    await harness.handler()(
+      `json --scope tree --output ${JSON.stringify(destination)}`,
+      harness.context({ mode: "interactive" }),
+    );
+    assert.equal(await readFile(destination, "utf8"), SESSION_SOURCE);
+    assert.equal(await readFile(harness.sessionFile, "utf8"), SESSION_SOURCE);
+    assert.notEqual(
+      harness.notices.at(-1),
+      `Inspector report written: ${destination}`,
+    );
+  } finally {
+    await harness.cleanup();
+  }
+});

@@ -72,12 +72,11 @@ import {
 } from "./storage/inventory-snapshot.ts";
 import { maintainSession, scheduleMaintenance } from "./storage/maintenance.ts";
 import { type RecoveredWalRecord, recoverSession } from "./storage/recovery.ts";
-import { protectedSessionSources } from "./storage/report-sources.ts";
 import { createWalWriter } from "./storage/wal.ts";
 import { loadCurrentView, loadInspectorBundle } from "./ui/bundle.ts";
 import { createCurrentTuiComponent } from "./ui/current-tui.ts";
-import { sessionInvalidationSignal } from "./ui/invalidation.ts";
 import { loadHistorySessionPage } from "./ui/history-page.ts";
+import { sessionInvalidationSignal } from "./ui/invalidation.ts";
 import { renderJson } from "./ui/json.ts";
 import { loadCurrentSessionReport } from "./ui/load-current.ts";
 import {
@@ -1501,16 +1500,11 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
             // session's L0 evidence (R51).
             sessionEvidence: readHistorySessionEvidence,
           };
-          const protectedSources = await protectedSessionSources(
-            root,
-            sessionManager.getSessionDir(),
-            sessionFile,
-          );
-          if (protectedSources === undefined)
-            return notifyCurrentUnavailable(ctx);
           if (command.mode === "snapshot") {
-            // Check the export format and directory before rendering. The
-            // writer separately protects current and stored session paths.
+            // An explicit destination must be the user's own HTML export in a
+            // directory outside Pi's. Existing Pi session files are protected
+            // by content when written (AGENTS.md invariant 1). Generated
+            // cache paths never take this check.
             if (
               command.output !== undefined &&
               !isExplicitReportOutput(
@@ -1615,8 +1609,6 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
               content: renderSnapshot(dto),
               cacheDirectory,
               explicit: command.output !== undefined,
-              protectedSources: protectedSources.paths,
-              sourcePathsComplete: protectedSources.complete,
             });
             if (!output) return notifyCurrentUnavailable(ctx);
             // The artifact path is the output and is notified before opening,
@@ -1630,8 +1622,9 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
             }
             return;
           }
-          // JSON exports never open a browser. Check the format before rendering;
-          // the writer separately protects current and stored session paths.
+          // json: deterministic export, never opens a browser. An explicit
+          // destination must be a `.json` file; existing Pi session files are
+          // protected by content when written (invariant 1).
           if (
             command.output !== undefined &&
             !isExplicitReportOutput(
@@ -1692,8 +1685,6 @@ export default function registerSessionInspector(pi: ExtensionAPI): void {
             content: renderJson(dto),
             cacheDirectory,
             explicit: command.output !== undefined,
-            protectedSources: protectedSources.paths,
-            sourcePathsComplete: protectedSources.complete,
           });
           if (!output) return notifyCurrentUnavailable(ctx);
           notifyInfo(ctx, `Inspector report written: ${output}`);

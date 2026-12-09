@@ -14,8 +14,10 @@ import {
 
 import { isSafeSessionId } from "../core/session-id.ts";
 import type { TrackingStorage } from "../pi/tracking.ts";
+import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 
 export { isSafeSessionId as isTrackingSessionId } from "../core/session-id.ts";
+
 const MAX_SOURCE_FILE_LENGTH = 255;
 
 export type TrackingMetadata = {
@@ -213,6 +215,7 @@ export function createTrackingStorage({
           mode: 0o600,
           flag: "wx",
         });
+        await refusePiSessionFile(pendingPath);
         await rename(temporary, pendingPath);
       } catch (error) {
         await rm(temporary).catch(() => undefined);
@@ -225,6 +228,8 @@ export function createTrackingStorage({
     async promote(candidateSessionId): Promise<void> {
       validateBoundSessionId(candidateSessionId);
       await refuseSourceInsideInspectorRoot(owned, root);
+      await refusePiSessionFile(pendingPath);
+      await refusePiSessionFile(metadataPath);
       await rename(pendingPath, metadataPath);
     },
   };

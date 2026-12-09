@@ -3,8 +3,11 @@ import { execFile as execFileCallback } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   access,
+  chmod,
+  lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   symlink,
@@ -62,36 +65,13 @@ async function writeFromChild({
   return (JSON.parse(stdout) as string | null) ?? undefined;
 }
 
-test("cache cleanup preserves files not created by Inspector", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const source = join(root, "session.json");
-    await writeFile(source, "Pi session");
-    await utimes(source, new Date("2026-01-01"), new Date("2026-01-01"));
-    await cleanReportCache(root, new Date("2026-01-16"));
-    assert.equal(await readFile(source, "utf8"), "Pi session");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("expires generated report cache after fourteen days", async () => {
   const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
   try {
     const old = join(root, "old.html");
     const fresh = join(root, "fresh.html");
-    await writeReportOutput({
-      path: old,
-      content: "old",
-      cacheDirectory: root,
-      explicit: false,
-    });
-    await writeReportOutput({
-      path: fresh,
-      content: "fresh",
-      cacheDirectory: root,
-      explicit: false,
-    });
+    await writeFile(old, "old");
+    await writeFile(fresh, "fresh");
     await utimes(
       old,
       new Date("2026-01-01T00:00:00Z"),
@@ -110,18 +90,6 @@ test("caps generated report cache at 100 MiB oldest first", async () => {
   try {
     const old = join(root, "old.html");
     const fresh = join(root, "fresh.html");
-    await writeReportOutput({
-      path: old,
-      content: "old",
-      cacheDirectory: root,
-      explicit: false,
-    });
-    await writeReportOutput({
-      path: fresh,
-      content: "fresh",
-      cacheDirectory: root,
-      explicit: false,
-    });
     await writeFile(old, Buffer.alloc(60 * 1024 * 1024));
     await writeFile(fresh, Buffer.alloc(60 * 1024 * 1024));
     await utimes(
@@ -150,163 +118,6 @@ test("generates opaque cache filenames inside the cache for hostile session IDs"
     output,
     /^\/tmp\/inspector\/reports\/session-[a-f0-9]{64}\.html$/,
   );
-});
-
-test("refuses an export to a protected session source, including aliases", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const path = join(root, "session.json");
-    await writeFile(path, "Pi session");
-    assert.equal(
-      await writeReportOutput({
-        path,
-        content: "report",
-        cacheDirectory: join(root, "reports"),
-        explicit: true,
-        protectedSources: [path],
-      }),
-      undefined,
-    );
-    const aliasDirectory = join(root, "alias");
-    await symlink(root, aliasDirectory);
-    assert.equal(
-      await writeReportOutput({
-        path: join(aliasDirectory, "session.json"),
-        content: "report",
-        cacheDirectory: join(root, "reports"),
-        explicit: true,
-        protectedSources: [path],
-      }),
-      undefined,
-    );
-    assert.equal(await readFile(path, "utf8"), "Pi session");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("refuses an export onto a not-yet-created session source reached through a directory alias", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const actual = join(root, "actual");
-    const alias = join(root, "alias");
-    await mkdir(actual);
-    await symlink(actual, alias);
-    for (const [source, output] of [
-      [join(alias, "missing.json"), join(actual, "missing.json")],
-      [join(actual, "missing.json"), join(alias, "missing.json")],
-    ] as const) {
-      assert.equal(
-        await writeReportOutput({
-          path: output,
-          content: "report",
-          cacheDirectory: join(root, "reports"),
-          explicit: true,
-          protectedSources: [source],
-        }),
-        undefined,
-      );
-      await assert.rejects(access(join(actual, "missing.json")));
-    }
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("protects the target of a leaf-symlink session source", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const source = join(root, "actual.json");
-    const alias = join(root, "opened.json");
-    await writeFile(source, "Pi session");
-    await symlink(source, alias);
-    assert.equal(
-      await writeReportOutput({
-        path: source,
-        content: "report",
-        cacheDirectory: join(root, "reports"),
-        explicit: true,
-        protectedSources: [alias],
-      }),
-      undefined,
-    );
-    assert.equal(await readFile(source, "utf8"), "Pi session");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("cache cleanup protects a session opened through a leaf symlink", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const source = join(root, "actual.html");
-    const alias = join(root, "opened.json");
-    await writeReportOutput({
-      path: source,
-      content: "Pi session",
-      cacheDirectory: root,
-      explicit: false,
-    });
-    await symlink(source, alias);
-    await utimes(source, new Date("2026-01-01"), new Date("2026-01-01"));
-    await cleanReportCache(root, new Date("2026-01-16"), [alias]);
-    assert.equal(await readFile(source, "utf8"), "Pi session");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("incomplete source knowledge permits only new exports", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const existing = join(root, "existing.json");
-    const fresh = join(root, "new.json");
-    await writeFile(existing, "unknown session");
-    assert.equal(
-      await writeReportOutput({
-        path: existing,
-        content: "report",
-        cacheDirectory: join(root, "reports"),
-        explicit: true,
-        sourcePathsComplete: false,
-      }),
-      undefined,
-    );
-    assert.equal(await readFile(existing, "utf8"), "unknown session");
-    assert.equal(
-      await writeReportOutput({
-        path: fresh,
-        content: "report",
-        cacheDirectory: join(root, "reports"),
-        explicit: true,
-        sourcePathsComplete: false,
-      }),
-      fresh,
-    );
-    assert.equal(await readFile(fresh, "utf8"), "report");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("generated output never overwrites an unowned cache file", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const path = join(root, "session.json");
-    await writeFile(path, "Pi session");
-    assert.equal(
-      await writeReportOutput({
-        path,
-        content: "report",
-        cacheDirectory: root,
-        explicit: false,
-      }),
-      undefined,
-    );
-    assert.equal(await readFile(path, "utf8"), "Pi session");
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
 });
 
 test("never overwrites an explicit output, including one deliberately placed inside the cache", async () => {
@@ -472,29 +283,6 @@ test("recovers an orphaned stale cache lock", async () => {
     );
     assert.equal(await readFile(output, "utf8"), "recovered");
     await assert.rejects(access(join(cache, ".report-output.lock")));
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("stale lock recovery leaves foreign content inside the lock directory", async () => {
-  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
-  try {
-    const cache = join(root, "reports");
-    await writeCacheLock(cache, {
-      pid: 999_999_999,
-      acquiredAt: Date.now() - 31_000,
-    });
-    const foreign = join(cache, ".report-output.lock", "session.json");
-    await writeFile(foreign, "pi-data");
-
-    await writeReportOutput({
-      path: join(cache, "x.html"),
-      content: "x",
-      cacheDirectory: cache,
-      explicit: false,
-    });
-    assert.equal(await readFile(foreign, "utf8"), "pi-data");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -834,4 +622,237 @@ test("keeps session identities separate from aggregate and hashed fallback names
   const hostile = generatedReportPath(cache, "../outside", "html");
   const impersonator = hostile.slice(cache.length + 1, -5);
   assert.notEqual(generatedReportPath(cache, impersonator, "html"), hostile);
+});
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "pi-session",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/work",
+})}\n{"type":"message"}\n`;
+
+test("never replaces a Pi session file, found by content at any path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const session = join(root, "pi-arbitrary.dat");
+    await writeFile(session, PI_SESSION);
+    await symlink(session, join(root, "link.json"));
+    const inCache = join(cache, "generated.html");
+    await writeFile(inCache, PI_SESSION);
+    for (const [path, explicit] of [
+      [session, true],
+      [inCache, false],
+    ] as const) {
+      assert.equal(
+        await writeReportOutput({
+          path,
+          content: "REPORT",
+          cacheDirectory: cache,
+          explicit,
+        }),
+        undefined,
+      );
+    }
+    assert.equal(await readFile(session, "utf8"), PI_SESSION);
+    assert.equal(await readFile(inCache, "utf8"), PI_SESSION);
+
+    // A symlink is replaced as a link; its Pi target is untouched.
+    const alias = join(root, "link.json");
+    assert.equal(
+      await writeReportOutput({
+        path: alias,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      alias,
+    );
+    assert.equal(await readFile(alias, "utf8"), "REPORT");
+    assert.equal(await readFile(session, "utf8"), PI_SESSION);
+
+    // A plain file is still replaced, and an old Pi file is never cleaned up.
+    const plain = join(root, "report.json");
+    await writeFile(plain, "old");
+    assert.equal(
+      await writeReportOutput({
+        path: plain,
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      plain,
+    );
+    assert.equal(await readFile(plain, "utf8"), "REPORT");
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await utimes(inCache, old, old);
+    await cleanReportCache(cache);
+    assert.equal(await readFile(inCache, "utf8"), PI_SESSION);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("explicit export never overwrites the cache registry when it is a Pi session", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const registry = `${PI_SESSION}PRIVATE_SENTINEL\n`;
+    await writeFile(join(cache, ".explicit-outputs"), registry);
+    assert.equal(
+      await writeReportOutput({
+        path: join(cache, "mine.json"),
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      undefined,
+    );
+    assert.equal(
+      await readFile(join(cache, ".explicit-outputs"), "utf8"),
+      registry,
+    );
+    // No export, and no temporary that copied the session's lines.
+    assert.deepEqual(
+      (await readdir(cache)).filter(
+        (name) =>
+          name !== ".explicit-outputs" && !name.startsWith(".report-output"),
+      ),
+      [],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("stale lock recovery leaves foreign content inside the lock directory", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-cache-"));
+  try {
+    const cache = join(root, "reports");
+    await writeCacheLock(cache, {
+      pid: 999_999_999,
+      acquiredAt: Date.now() - 31_000,
+    });
+    const foreign = join(cache, ".report-output.lock", "session.json");
+    await writeFile(foreign, "pi-data");
+
+    await writeReportOutput({
+      path: join(cache, "x.html"),
+      content: "x",
+      cacheDirectory: cache,
+      explicit: false,
+    });
+    assert.equal(await readFile(foreign, "utf8"), "pi-data");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cleanup keeps a registered explicit export when the registry cannot be read", async () => {
+  if (process.getuid?.() === 0) return;
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const mine = join(cache, "mine.json");
+    await writeReportOutput({
+      path: mine,
+      content: "REPORT",
+      cacheDirectory: cache,
+      explicit: true,
+    });
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await utimes(mine, old, old);
+    await chmod(join(cache, ".explicit-outputs"), 0o000);
+    await cleanReportCache(cache);
+    await chmod(join(cache, ".explicit-outputs"), 0o600);
+    assert.equal(await readFile(mine, "utf8"), "REPORT");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("cleanup keeps a registered explicit export when the registry is not a readable file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const mine = join(cache, "mine.json");
+    await writeFile(mine, "REPORT");
+    await mkdir(join(cache, ".explicit-outputs"));
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await utimes(mine, old, old);
+    await cleanReportCache(cache);
+    assert.equal(await readFile(mine, "utf8"), "REPORT");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a generated write cleans old cache files and an explicit write does not", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const old = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const stale = join(cache, "stale.html");
+    await writeFile(stale, "old");
+    await utimes(stale, old, old);
+
+    await writeReportOutput({
+      path: join(cache, "mine.json"),
+      content: "REPORT",
+      cacheDirectory: cache,
+      explicit: true,
+    });
+    assert.equal(await readFile(stale, "utf8"), "old");
+
+    await writeReportOutput({
+      path: join(cache, "fresh.html"),
+      content: "REPORT",
+      cacheDirectory: cache,
+      explicit: false,
+    });
+    await assert.rejects(access(stale));
+    assert.equal(await readFile(join(cache, "mine.json"), "utf8"), "REPORT");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a symlinked registry that points at a Pi session is never copied or replaced", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-report-guard-"));
+  try {
+    const cache = join(root, "reports");
+    await mkdir(cache);
+    const session = join(root, "pi.dat");
+    const content = `${PI_SESSION}PRIVATE_SENTINEL\n`;
+    await writeFile(session, content);
+    await symlink(session, join(cache, ".explicit-outputs"));
+    assert.equal(
+      await writeReportOutput({
+        path: join(cache, "mine.json"),
+        content: "REPORT",
+        cacheDirectory: cache,
+        explicit: true,
+      }),
+      undefined,
+    );
+    assert.equal(await readFile(session, "utf8"), content);
+    assert.equal(
+      (await lstat(join(cache, ".explicit-outputs"))).isSymbolicLink(),
+      true,
+    );
+    assert.deepEqual(
+      (await readdir(cache)).filter(
+        (name) => !name.startsWith(".report-output"),
+      ),
+      [".explicit-outputs"],
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

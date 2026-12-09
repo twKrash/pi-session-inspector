@@ -19,11 +19,13 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 ### Security
 
 - Tracking refuses a Pi session file that lives inside Inspector's own
-  storage, so a later Inspector write can never replace it.
-- Export protection treats a basename manifest as located only when the
-  current Pi directory holds that same session, and still protects a missing
-  source reached through a directory alias. Otherwise exports can only create
-  new files and cache cleanup is skipped.
+  storage.
+- Inspector never replaces, appends to, re-modes or deletes a Pi session
+  file, wherever Pi keeps it. Before it replaces or appends to an existing
+  file (exports, the report cache, the inventory snapshot, checkpoints,
+  tracking manifests, history recovery, the debug log) it reads the file's
+  header and skips the write when it is a Pi session. Replacing a symlink
+  replaces the link, not its target; a hard link to a session is refused.
 - The release workflow checks out `refs/tags/<tag>`, so a manual run that
   names a branch fails before publishing instead of qualifying that branch.
 

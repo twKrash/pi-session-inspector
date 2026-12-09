@@ -1,11 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
-  lstat,
-  link,
-  readFile,
   readdir,
-  realpath,
+  readFile,
   rename,
   rm,
   rmdir,
@@ -24,12 +21,15 @@ import {
 } from "node:path";
 
 import type { Scope } from "../core/events.ts";
-import { serializeRangeQuery, type RangeIntent } from "./range.ts";
+import {
+  isPiSessionFile,
+  refusePiSessionFile,
+} from "../safety/pi-session-file.ts";
+import { type RangeIntent, serializeRangeQuery } from "./range.ts";
 
 const MAX_CACHE_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const MAX_CACHE_BYTES = 100 * 1024 * 1024;
 const EXPLICIT_OUTPUTS_FILE = ".explicit-outputs";
-const GENERATED_OUTPUTS_FILE = ".generated-outputs";
 const CACHE_LOCK_DIRECTORY = ".report-output.lock";
 const CACHE_LOCK_OWNER_FILE = "owner.json";
 const CACHE_LOCK_STALE_MS = 30_000;
@@ -47,27 +47,24 @@ type CacheLockOwner = {
 export async function cleanReportCache(
   directory: string,
   now = new Date(),
-  protectedSources: readonly string[] = [],
 ): Promise<void> {
   try {
     const entries = await readdir(directory, { withFileTypes: true });
     const explicitNames = await readExplicitOutputNames(directory);
-    const generated = await readGeneratedOutputs(directory);
-    const files = (
-      await Promise.all(
-        entries
-          .filter((entry) => entry.isFile() && !explicitNames.has(entry.name))
-          .map(async (entry) => {
-            const path = join(directory, entry.name);
-            if (await isProtectedReportPath(path, protectedSources))
-              return undefined;
-            const info = await stat(path);
-            const identity = generated[entry.name];
-            if (identity !== `${info.dev}:${info.ino}`) return undefined;
-            return { path, mtimeMs: info.mtimeMs, size: info.size };
-          }),
-      )
-    ).filter((file) => file !== undefined);
+    const files = await Promise.all(
+      entries
+        .filter(
+          (entry) =>
+            entry.isFile() &&
+            entry.name !== EXPLICIT_OUTPUTS_FILE &&
+            !explicitNames.has(entry.name),
+        )
+        .map(async (entry) => {
+          const path = join(directory, entry.name);
+          const info = await stat(path);
+          return { path, mtimeMs: info.mtimeMs, size: info.size };
+        }),
+    );
     files.sort(
       (left, right) =>
         left.mtimeMs - right.mtimeMs || left.path.localeCompare(right.path),
@@ -78,6 +75,7 @@ export async function cleanReportCache(
         now.getTime() - file.mtimeMs > MAX_CACHE_AGE_MS ||
         total > MAX_CACHE_BYTES
       ) {
+        if (await isPiSessionFile(file.path)) continue;
         await unlink(file.path);
         total -= file.size;
       }
@@ -150,10 +148,12 @@ export function generatedSnapshotPath(
 
 /**
  * Whether one explicit report destination may be written: a user-owned file
- * that carries the report's own `extension` and never names Pi's persisted
- * session source (AGENTS.md invariant 1). Extension and session-directory
- * checks are lexical; writeReportOutput also checks known session sources
- * before writing because Pi can use arbitrary session filenames.
+ * that carries the report's own `extension`; a snapshot additionally stays
+ * outside Pi's session directory. This is an output-format and directory
+ * policy only: Pi may keep a session at any path, so protecting an existing
+ * Pi session file is the content guard in writeReportOutput (AGENTS.md
+ * invariant 1). Lexical resolution only: nothing here reads, creates, or
+ * writes.
  */
 export function isExplicitReportOutput(
   output: string,
@@ -162,7 +162,7 @@ export function isExplicitReportOutput(
 ): boolean {
   const resolved = resolve(output);
   if (!resolved.toLowerCase().endsWith(`.${extension}`)) return false;
-  // Snapshots also stay outside Pi's session directory.
+  // Only the artifact destination takes the extra directory rule.
   if (extension === "json") return true;
   const inside = relative(resolve(sessionDirectory), resolved);
   if (inside === "") return false;
@@ -177,27 +177,17 @@ export async function writeReportOutput({
   content,
   cacheDirectory,
   explicit,
-  protectedSources = [],
-  sourcePathsComplete = true,
 }: {
   path: string;
   content: string;
   cacheDirectory: string;
   explicit: boolean;
-  protectedSources?: readonly string[];
-  sourcePathsComplete?: boolean;
 }): Promise<string | undefined> {
   try {
     const resolvedCacheDirectory = resolve(cacheDirectory);
     const resolvedPath = resolve(path);
     const isCacheFile = dirname(resolvedPath) === resolvedCacheDirectory;
-    if (isCacheFile && !sourcePathsComplete) return undefined;
-    if (
-      isCacheFile &&
-      [EXPLICIT_OUTPUTS_FILE, GENERATED_OUTPUTS_FILE].includes(
-        basename(resolvedPath),
-      )
-    )
+    if (isCacheFile && basename(resolvedPath) === EXPLICIT_OUTPUTS_FILE)
       return undefined;
     if (
       !explicit &&
@@ -207,50 +197,18 @@ export async function writeReportOutput({
     }
 
     const write = async (): Promise<string | undefined> => {
-      if (await isProtectedReportPath(path, protectedSources)) return undefined;
-      if (
-        isCacheFile &&
-        (await isProtectedReportPath(
-          join(
-            cacheDirectory,
-            explicit ? EXPLICIT_OUTPUTS_FILE : GENERATED_OUTPUTS_FILE,
-          ),
-          protectedSources,
-        ))
-      )
-        return undefined;
       if (!explicit) {
         if (
           (await readExplicitOutputNames(cacheDirectory)).has(basename(path))
         ) {
           return undefined;
         }
-        const generated = await readGeneratedOutputs(cacheDirectory);
-        try {
-          const info = await lstat(path);
-          if (
-            !info.isFile() ||
-            generated[basename(path)] !== `${info.dev}:${info.ino}`
-          )
-            return undefined;
-        } catch (error) {
-          if (!isMissingPath(error)) return undefined;
-        }
       }
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       if (explicit && isCacheFile)
         await rememberExplicitOutput(cacheDirectory, path);
-      await writeFileAtomically(path, content, !sourcePathsComplete);
-      if (!explicit) {
-        const generated = await readGeneratedOutputs(cacheDirectory);
-        const info = await stat(path);
-        generated[basename(path)] = `${info.dev}:${info.ino}`;
-        await writeFileAtomically(
-          join(cacheDirectory, GENERATED_OUTPUTS_FILE),
-          JSON.stringify(generated),
-        );
-        await cleanReportCache(cacheDirectory, new Date(), protectedSources);
-      }
+      await writeFileAtomically(path, content);
+      if (!explicit) await cleanReportCache(cacheDirectory);
       return resolvedPath;
     };
 
@@ -272,7 +230,6 @@ export async function writeReportOutput({
 async function writeFileAtomically(
   destination: string,
   content: string,
-  exclusive = false,
 ): Promise<void> {
   const temporary = `${destination}.${process.pid}.${randomUUID()}.tmp`;
   try {
@@ -281,88 +238,30 @@ async function writeFileAtomically(
       mode: 0o600,
       flag: "wx",
     });
-    if (exclusive) {
-      await link(temporary, destination);
-      await unlink(temporary);
-    } else {
-      await rename(temporary, destination);
-    }
+    await refusePiSessionFile(destination);
+    await rename(temporary, destination);
   } catch (error) {
     await rm(temporary, { force: true }).catch(() => undefined);
     throw error;
   }
 }
 
-async function isProtectedReportPath(
-  path: string,
-  sources: readonly string[],
-): Promise<boolean> {
-  const destination = resolve(path);
-  if (sources.some((source) => resolve(source) === destination)) return true;
-  let parent: string;
-  try {
-    parent = await realpath(dirname(destination));
-  } catch (error) {
-    if (isMissingPath(error)) return false;
-    throw error;
-  }
-  const target = join(parent, basename(destination));
-  for (const source of sources) {
-    // Each route is judged alone: a source that does not exist yet still
-    // aliases the destination through its resolved parent directory.
-    if (await resolvesTo(() => realpath(source), target)) return true;
-    if (
-      basename(source) === basename(destination) &&
-      (await resolvesTo(() => realpath(dirname(source)), parent))
-    )
-      return true;
-  }
-  return false;
-}
-
-async function resolvesTo(
-  resolveRoute: () => Promise<string>,
-  expected: string,
-): Promise<boolean> {
-  try {
-    return (await resolveRoute()) === expected;
-  } catch (error) {
-    if (isMissingPath(error)) return false;
-    throw error;
-  }
-}
-
-async function readGeneratedOutputs(
-  directory: string,
-): Promise<Record<string, string>> {
-  try {
-    const parsed: unknown = JSON.parse(
-      await readFile(join(directory, GENERATED_OUTPUTS_FILE), "utf8"),
-    );
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
-      return Object.create(null);
-    const result: Record<string, string> = Object.create(null);
-    for (const [name, identity] of Object.entries(parsed)) {
-      if (isSafeFileName(name) && typeof identity === "string")
-        result[name] = identity;
-    }
-    return result;
-  } catch {
-    return Object.create(null);
-  }
-}
-
 async function readExplicitOutputNames(
   directory: string,
 ): Promise<Set<string>> {
+  const registry = join(directory, EXPLICIT_OUTPUTS_FILE);
+  // Never copy a Pi session's lines into a registry or temporary file. The
+  // read follows a symlink, so the check must too.
+  if (await isPiSessionFile(registry))
+    throw new TypeError("refusing to read a Pi session file as a registry");
   try {
-    const source = await readFile(
-      join(directory, EXPLICIT_OUTPUTS_FILE),
-      "utf8",
-    );
+    const source = await readFile(registry, "utf8");
     return new Set(source.split("\n").filter(isSafeFileName));
-  } catch {
-    return new Set();
+  } catch (error) {
+    // Only an absent registry means "no explicit exports"; an unreadable one
+    // must stop cleanup rather than let it delete caller-owned exports.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return new Set();
+    throw error;
   }
 }
 
@@ -374,11 +273,17 @@ async function rememberExplicitOutput(
   names.add(basename(path));
   const registry = join(directory, EXPLICIT_OUTPUTS_FILE);
   const temporary = `${registry}.${process.pid}.${randomUUID()}.tmp`;
-  await writeFile(temporary, `${[...names].sort().join("\n")}\n`, {
-    encoding: "utf8",
-    mode: 0o600,
-  });
-  await rename(temporary, registry);
+  try {
+    await writeFile(temporary, `${[...names].sort().join("\n")}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    await refusePiSessionFile(registry);
+    await rename(temporary, registry);
+  } catch (error) {
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 /** Serializes registry reads and writes across Inspector processes. */
@@ -576,10 +481,6 @@ function isPid(value: unknown): value is number {
 
 function isTimestamp(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-}
-
-function isMissingPath(error: unknown): boolean {
-  return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
 function isPidMissing(error: unknown): boolean {

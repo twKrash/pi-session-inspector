@@ -1,16 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-
+import { boundedDescription } from "../core/redact.ts";
 import {
-  inventoryHash,
-  sanitizeSourceLabel,
   type CommandRow,
   type InventorySnapshot,
+  inventoryHash,
   type ResourceSourceRow,
   type SkillRow,
+  sanitizeSourceLabel,
 } from "../integrations/inventory.ts";
-import { boundedDescription } from "../core/redact.ts";
+import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 
 /**
  * Persists the bounded, sanitized inventory snapshot beside a session's
@@ -170,6 +170,7 @@ export async function writeInventorySnapshot(
       encoding: "utf8",
       mode: 0o600,
     });
+    await refusePiSessionFile(join(directory, FILE_NAME));
     await rename(temporaryPath, join(directory, FILE_NAME));
     return true;
   } catch {

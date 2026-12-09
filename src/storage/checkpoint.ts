@@ -8,6 +8,7 @@ import {
   MAX_SKILL_KEYS,
   SKILL_NAME_PATTERN,
 } from "../core/live-counter-fold.js";
+import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 import { isMaintenanceLeaseHeld, type MaintenanceLease } from "./lease.js";
 
 const CHECKPOINT_FILE_NAME = "checkpoint.json";
@@ -160,6 +161,7 @@ export async function writeCheckpoint({
     if (latest !== undefined && !hasNoOlderCursors(candidate, latest)) {
       return false;
     }
+    await refusePiSessionFile(checkpointPath);
     await rename(temporaryPath, checkpointPath);
     return true;
   } catch {

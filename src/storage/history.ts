@@ -7,15 +7,15 @@ import {
   stat,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
-
+import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 import { acquireMaintenanceLease } from "./lease.js";
 import {
   isTrackingSessionId,
   isTrackingSourceFile,
   isTrackingSourcePath,
   parseTrackingMetadata,
-  trackingMetadataPaths,
   type TrackingMetadata,
+  trackingMetadataPaths,
 } from "./tracking.js";
 
 const MAX_HISTORY_SESSIONS = 206;
@@ -274,6 +274,8 @@ async function inspectManifest({
       diagnostics,
     );
     if (current.availability !== "available") return current;
+    await refusePiSessionFile(paths.pendingPath);
+    await refusePiSessionFile(paths.metadataPath);
     await rename(paths.pendingPath, paths.metadataPath);
     return current;
   } catch {

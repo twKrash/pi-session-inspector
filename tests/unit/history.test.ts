@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  mkdtemp,
   mkdir,
+  mkdtemp,
   readFile,
   rename,
   rm,
@@ -476,6 +476,41 @@ test("makes invalid or unavailable manifest sources unavailable without source d
     ]);
     assert.deepEqual(result.diagnostics, ["manifest-unavailable"]);
     assert.equal(JSON.stringify(result).includes("sourceFile"), false);
+  } finally {
+    await rm(root, { force: true, recursive: true });
+  }
+});
+
+test("recovery never promotes a pending manifest over a Pi session file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-history-"));
+  try {
+    const manifestDirectory = join(root, "sessions", "moved-session");
+    await mkdir(manifestDirectory, { recursive: true });
+    await mkdir(join(root, "pi-sessions"));
+    const piSession = `${JSON.stringify({ type: "session", version: 3, id: "moved-session", timestamp: "2026-01-01T00:00:00.000Z", cwd: "/w" })}\n`;
+    // The recorded source was later moved onto the manifest path and its old
+    // directory now points here, so the source and the promotion target agree.
+    await writeFile(join(manifestDirectory, "meta.json"), piSession);
+    const alias = join(root, "former-dir");
+    await symlink(manifestDirectory, alias);
+    await writeFile(
+      join(manifestDirectory, "meta.json.pending"),
+      JSON.stringify({
+        schemaVersion: 3,
+        sessionId: "moved-session",
+        sourceFile: join(alias, "meta.json"),
+        state: "tracking",
+      }),
+    );
+    await discoverHistory({
+      ...historyOptions(root),
+      markerEvidence: async () => true,
+      maintenance,
+    });
+    assert.equal(
+      await readFile(join(manifestDirectory, "meta.json"), "utf8"),
+      piSession,
+    );
   } finally {
     await rm(root, { force: true, recursive: true });
   }

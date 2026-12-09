@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -567,4 +575,95 @@ test("a payload change with no observation time keeps the last known freshness",
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
+});
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+test("never replaces a Pi session file at the snapshot path", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-inventory-"));
+  try {
+    await writeFile(join(directory, "inventory.json"), PI_SESSION);
+    assert.equal(
+      await writeInventorySnapshot(directory, readInventory([], [])),
+      false,
+    );
+    assert.equal(
+      await readFile(join(directory, "inventory.json"), "utf8"),
+      PI_SESSION,
+    );
+    assert.deepEqual(await readdir(directory), ["inventory.json"]);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+const WIDE_LABEL = "l".repeat(200);
+
+function wideSnapshot(
+  commands: number,
+  skills: number,
+  resources: number,
+  toolSources: number,
+) {
+  const snapshot = parseInventorySnapshot({
+    schemaVersion: 1,
+    commands: Array.from({ length: commands }, (_, i) =>
+      commandRow({
+        name: `${"c".repeat(60)}${i}`.slice(-64),
+        sourceLabel: WIDE_LABEL,
+      }),
+    ),
+    skills: Array.from({ length: skills }, (_, i) => ({
+      name: `${"s".repeat(60)}${i}`.slice(-64),
+      sourceLabel: WIDE_LABEL,
+      scope: "user",
+      origin: "top-level",
+    })),
+    resources: Array.from({ length: resources }, (_, i) =>
+      resourceRow({ sourceLabel: `${WIDE_LABEL}${i}` }),
+    ),
+    toolSources: Object.fromEntries(
+      Array.from({ length: toolSources }, (_, i) => [
+        `${"t".repeat(60)}${i}`.slice(-64),
+        WIDE_LABEL,
+      ]),
+    ),
+  });
+  assert.ok(snapshot);
+  return snapshot;
+}
+
+function shape(snapshot: ReturnType<typeof boundInventorySnapshot>) {
+  return [
+    snapshot.commands.length,
+    snapshot.skills.length,
+    snapshot.resources.length,
+    Object.keys(snapshot.toolSources).length,
+  ];
+}
+
+test("bounding drops commands first, then skills, resources and tool sources", () => {
+  // Commands alone are enough to trim: later groups stay whole.
+  const trimmed = boundInventorySnapshot(wideSnapshot(256, 128, 64, 256));
+  assert.deepEqual(shape(trimmed), [149, 128, 64, 256]);
+  assert.equal(trimmed.schemaVersion, 1);
+  assert.equal(trimmed.commands[0]?.name.endsWith("0"), true);
+
+  // Without commands, every later group is emptied in order down to tool sources.
+  const emptied = boundInventorySnapshot(wideSnapshot(0, 128, 64, 2000));
+  assert.deepEqual(shape(emptied), [0, 0, 0, 886]);
+  assert.equal(emptied.schemaVersion, 1);
+  assert.ok(Buffer.byteLength(JSON.stringify(emptied), "utf8") <= 64 * 1024);
+  assert.deepEqual(boundInventorySnapshot(emptied), emptied);
+
+  assert.deepEqual(
+    shape(boundInventorySnapshot(wideSnapshot(0, 0, 0, 2000))),
+    [0, 0, 0, 886],
+  );
 });

@@ -2,8 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import {
   mkdtemp,
-  readFile,
   readdir,
+  readFile,
   rm,
   stat,
   writeFile,
@@ -14,9 +14,9 @@ import { test } from "node:test";
 
 import { foldedFromCheckpointAggregates } from "../../src/core/live-counter-fold.ts";
 import {
+  type Checkpoint,
   readCheckpoint,
   writeCheckpoint,
-  type Checkpoint,
 } from "../../src/storage/checkpoint.ts";
 import {
   acquireMaintenanceLease,
@@ -910,5 +910,31 @@ test("rejects oversized checkpoint state before persistence", async () => {
     await lease.release();
   } finally {
     await rm(directory, { force: true, recursive: true });
+  }
+});
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+test("never replaces a Pi session file at the checkpoint path", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "inspector-checkpoint-"));
+  try {
+    const lease = await acquireLease(directory);
+    await writeFile(join(directory, "checkpoint.json"), PI_SESSION);
+    assert.equal(
+      await writeCheckpoint({ directory, checkpoint, lease }),
+      false,
+    );
+    assert.equal(
+      await readFile(join(directory, "checkpoint.json"), "utf8"),
+      PI_SESSION,
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });

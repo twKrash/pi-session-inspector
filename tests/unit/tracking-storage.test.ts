@@ -349,3 +349,39 @@ test("a failed pending publication leaves no temporary file behind", async () =>
     await rm(root, { recursive: true, force: true });
   }
 });
+
+const PI_SESSION = `${JSON.stringify({
+  type: "session",
+  version: 3,
+  id: "s",
+  timestamp: "2026-01-01T00:00:00.000Z",
+  cwd: "/w",
+})}\n{"type":"message"}\n`;
+
+test("never replaces a Pi session file at a manifest path", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-tracking-"));
+  try {
+    const directory = join(root, "sessions", "s1");
+    await mkdir(directory, { recursive: true });
+    for (const name of ["meta.json.pending", "meta.json"]) {
+      await writeFile(join(directory, name), PI_SESSION);
+      const storage = createTrackingStorage({
+        root,
+        sessionId: "s1",
+        sourceFile: "s1.jsonl",
+        appendEntry: () => undefined,
+      });
+      await assert.rejects(
+        name === "meta.json.pending"
+          ? storage.writePending("s1")
+          : storage.promote("s1"),
+        TypeError,
+        name,
+      );
+      assert.equal(await readFile(join(directory, name), "utf8"), PI_SESSION);
+      await rm(join(directory, name));
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
