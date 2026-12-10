@@ -4287,6 +4287,132 @@ test("History pages are authenticated, range-bound, route-backed, and reversible
   assert.equal(pageRequests().length, 3);
 });
 
+test("History page renders a session whose composition carries recorded usage", async () => {
+  const snapshot = uiSnapshot();
+  const row = snapshot.history.sessions.find(
+    (session) => session.view?.report !== undefined,
+  );
+  assert.ok(row?.view?.report);
+  const report = row.view.report;
+  // Every composition part key the server can emit, so a new key cannot be
+  // rejected by the browser validator and blank a whole History page.
+  const parts = [
+    "generations",
+    "toolResults",
+    "compactions",
+    "branchSummaries",
+    "recordedUsage",
+  ].map((key) => ({
+    key,
+    totalTokens: 7,
+    cost: 0.5,
+    confidence: "native" as const,
+  }));
+  const composition = {
+    available: true,
+    parts,
+    total: { totalTokens: 35, cost: 2.5 },
+    reconciles: true,
+  };
+  const recorded = {
+    ...row,
+    view: {
+      ...row.view,
+      report: { ...report, composition },
+      range: { ...row.view.range, composition },
+    },
+  };
+  const harness = createWebClient({
+    responses: [snapshot],
+    historyPages: [historyPage([recorded as typeof row], null, null)],
+    hash: "#token=bootstrap-token",
+  });
+  await startAt(harness, "#/history/overview");
+  assert.equal(harness.element("error").hidden, true);
+  assert.equal(
+    harness.texts(harness.element("view")).join(" ").includes(row.sessionId),
+    true,
+  );
+});
+
+test("A rejected History page names the failing row in the console and shows the banner", async () => {
+  const snapshot = uiSnapshot();
+  const row = snapshot.history.sessions[0];
+  assert.ok(row);
+  const invalid = { ...row, membership: "bogus" } as unknown as typeof row;
+  const warnings: string[] = [];
+  const harness = createWebClient({
+    responses: [snapshot],
+    historyPages: [historyPage([row, invalid], null, null)],
+    hash: "#token=bootstrap-token",
+    globals: {
+      console: { warn: (message: string) => warnings.push(message) },
+    },
+  });
+  await startAt(harness, "#/history/overview");
+  assert.equal(harness.element("error").hidden, false);
+  assert.deepEqual(warnings, [
+    "Session Inspector: history page rejected (row 1 is invalid)",
+  ]);
+});
+
+/** Adds recorded usage to every composition in a bundle, in place. */
+function addRecordedUsage(node: unknown): void {
+  if (typeof node !== "object" || node === null) return;
+  const record = node as Record<string, unknown>;
+  const composition = record.composition;
+  if (typeof composition === "object" && composition !== null) {
+    (composition as Record<string, unknown>).recordedUsage = {
+      totalTokens: 7,
+      cost: 0.5,
+    };
+  }
+  for (const value of Object.values(record)) addRecordedUsage(value);
+}
+
+test("the client accepts the snapshot and History page the projection builds for recorded usage", async () => {
+  const bundle = JSON.parse(
+    readFileSync(
+      new URL("../fixtures/bundles/inspector-bundle.json", import.meta.url),
+      "utf8",
+    ),
+  ) as InspectorBundle;
+  addRecordedUsage(bundle);
+  const snapshot = projectInspectorUi({ projectName: "test-project", bundle });
+  // The projection, not a hand-written fixture, must be what carries the part.
+  assert.ok(JSON.stringify(snapshot).includes('"key":"recordedUsage"'));
+  const harness = createWebClient({
+    responses: [snapshot],
+    historyPages: [historyPage(snapshot.history.sessions, null, null)],
+    hash: "#token=bootstrap-token",
+  });
+  await startAt(harness, "#/history/overview");
+  assert.equal(harness.element("error").hidden, true);
+  assert.equal(
+    harness.texts(harness.element("view")).join(" ").includes("session-a"),
+    true,
+  );
+});
+
+test("a failed snapshot request is named in the console by its status or error", async () => {
+  for (const [fetchFailure, expected] of [
+    ["http", "Session Inspector: snapshot rejected (HTTP 401)"],
+    ["network", "Session Inspector: snapshot rejected (unknown error)"],
+  ] as const) {
+    const warnings: string[] = [];
+    const harness = createWebClient({
+      responses: [uiSnapshot()],
+      fetchFailure,
+      globals: {
+        console: { warn: (message: string) => warnings.push(message) },
+      },
+    });
+    await harness.start();
+    assert.equal(harness.element("error").hidden, false);
+    assert.deepEqual(warnings, [expected]);
+  }
+});
+
 test("History page accepts bounded manifest diagnostics", async () => {
   const snapshot = uiSnapshot();
   const row = snapshot.history.sessions[0];

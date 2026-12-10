@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { configureDebugLog, resetDebugLog } from "../../src/debug/log.ts";
 import {
   decodeHistoryCursor,
   encodeHistoryCursor,
@@ -75,6 +76,53 @@ function options(root: string, sessionDirectory: string) {
     },
   };
 }
+
+test("a loaded page logs its size and unavailable count, never a session id", async () => {
+  const root = await mkdtemp(join(tmpdir(), "inspector-history-page-debug-"));
+  const sessionDirectory = join(root, "public-sessions");
+  await mkdir(sessionDirectory);
+  const lines: string[] = [];
+  configureDebugLog({ enabled: true, sink: (line) => lines.push(line) });
+  try {
+    // Two available and one unavailable, so the three counts differ from each other.
+    await addSession(root, sessionDirectory, "logged-session", {
+      entry: "2026-03-01T00:00:00.000Z",
+    });
+    await addSession(root, sessionDirectory, "logged-session-b", {
+      entry: "2026-03-02T00:00:00.000Z",
+    });
+    await mkdir(join(root, "sessions", "no-manifest"), { recursive: true });
+    await loadHistorySessionPage(options(root, sessionDirectory));
+    const events = lines
+      .map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter(({ component }) => component === "history");
+    assert.equal(events.length, 1);
+    assert.deepEqual(
+      {
+        component: events[0]?.component,
+        event: events[0]?.event,
+        rows: events[0]?.rows,
+        records: events[0]?.records,
+        unavailable: events[0]?.unavailable,
+      },
+      {
+        component: "history",
+        event: "page-loaded",
+        rows: 3,
+        records: 3,
+        unavailable: 1,
+      },
+    );
+    // Elapsed time is non-negative and cannot exceed the process uptime.
+    const durationMs = events[0]?.durationMs;
+    assert.ok(typeof durationMs === "number" && durationMs >= 0);
+    assert.ok(durationMs <= performance.now());
+    assert.equal(lines.join("").includes("logged-session"), false);
+  } finally {
+    resetDebugLog();
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 test("uses the newest valid Pi-native timestamp and deterministic tie/missing ordering", async () => {
   const root = await mkdtemp(join(tmpdir(), "inspector-history-page-order-"));

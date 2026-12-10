@@ -602,6 +602,27 @@
     document.title = "Pi Session Inspector — " + snapshot.projectName;
   };
 
+  // Diagnostic only: names which request failed and why, never the payload, so
+  // a blank page can be traced in the browser console.
+  const warnRejected = (what, problem) => {
+    console.warn("Session Inspector: " + what + " rejected (" + problem + ")");
+  };
+  const errorProblem = (error) =>
+    error instanceof Error ? error.name : "unknown error";
+  const requestProblem = (response) =>
+    response === undefined || response === null
+      ? "no response"
+      : "HTTP " + response.status;
+  const historyPageProblem = (response, page) => {
+    if (response === undefined || response === null || response.ok !== true) {
+      return requestProblem(response);
+    }
+    const row = Array.isArray(page && page.sessions)
+      ? page.sessions.findIndex((session) => !isHistorySession(session))
+      : -1;
+    return row === -1 ? "unexpected shape" : "row " + row + " is invalid";
+  };
+
   const historyPageUrl = (cursor) => {
     const query = [];
     if (typeof cursor === "string") {
@@ -665,7 +686,10 @@
           apply(pageEffects, true, quiet === true);
           return;
         }
-        if (!renderableHistoryPage(page)) throw new Error("invalid history page");
+        if (!renderableHistoryPage(page)) {
+          warnRejected("history page", historyPageProblem(response, page));
+          throw new Error("invalid history page");
+        }
         historyPage = page;
         historyPageKey = url;
         known = null;
@@ -674,6 +698,11 @@
         apply(pageEffects, true, quiet === true);
         pendingHistoryPageKey = null;
       } catch (error) {
+        // A rejected page was already named above; this is a failed fetch or an
+        // unreadable body.
+        if (!(error instanceof Error && error.message === "invalid history page")) {
+          warnRejected("history page", errorProblem(error));
+        }
         if (pendingHistoryPageKey !== url) return;
         pendingHistoryPageKey = null;
         if (epoch !== historyPageEpoch) {
@@ -723,11 +752,15 @@
       });
       if (id !== undefined && id !== latestRequest) return false;
       if (response === undefined || response === null || response.ok !== true) {
+        warnRejected("snapshot", requestProblem(response));
         return false;
       }
       const body = await response.json();
       if (id !== undefined && id !== latestRequest) return false;
-      if (!renderableSnapshot(body)) return false;
+      if (!renderableSnapshot(body)) {
+        warnRejected("snapshot", "unexpected shape");
+        return false;
+      }
       const previousPage = captureLivePage();
       snapshot = body;
       historyPageKey = null;
@@ -742,6 +775,7 @@
       }
       return { previousPage: previousPage };
     } catch (error) {
+      warnRejected("snapshot", errorProblem(error));
       return false;
     }
   };
@@ -4027,7 +4061,7 @@
     value.parts.every(
       (part) =>
         isRecord(part) &&
-        ["generations", "toolResults", "compactions", "branchSummaries"].includes(part.key) &&
+        ["generations", "toolResults", "compactions", "branchSummaries", "recordedUsage"].includes(part.key) &&
         isFiniteNumber(part.totalTokens) &&
         isFiniteNumber(part.cost) &&
         part.confidence === "native",
