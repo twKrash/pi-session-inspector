@@ -11,6 +11,8 @@ export const DEBUG_COMPONENTS = [
   "integration",
   "tool-timing",
   "settings",
+  "ui",
+  "history",
 ] as const;
 
 export type DebugComponent = (typeof DEBUG_COMPONENTS)[number];
@@ -48,6 +50,9 @@ export const DEBUG_EVENTS: Readonly<Record<DebugComponent, readonly string[]>> =
       "correlation-summary",
     ],
     settings: ["loaded", "malformed", "resolved"],
+    // One line per API request: which route, how it ended, how big, how long.
+    ui: ["request-served", "request-aborted", "request-failed"],
+    history: ["page-loaded", "discovery-limited"],
   };
 
 /**
@@ -61,6 +66,7 @@ export const DEBUG_EVENTS: Readonly<Record<DebugComponent, readonly string[]>> =
  */
 const DEBUG_FIELDS: Readonly<Record<string, "number" | "boolean" | "token">> = {
   adapter: "token",
+  bytes: "number",
   code: "token",
   correlated: "number",
   counters: "number",
@@ -73,16 +79,20 @@ const DEBUG_FIELDS: Readonly<Record<string, "number" | "boolean" | "token">> = {
   reason: "token",
   recordId: "token",
   records: "number",
+  route: "token",
+  rows: "number",
   running: "number",
   source: "token",
   startedAtMs: "number",
   status: "token",
+  statusCode: "number",
   subject: "token",
   telemetryRecords: "number",
   timedRecords: "number",
   timingRecords: "number",
   tools: "number",
   uncorrelated: "number",
+  unavailable: "number",
   version: "number",
   zeroDuration: "number",
 };

@@ -1,5 +1,6 @@
 import { isBoundedTimestamp } from "../core/canonical.ts";
 import { isSafeSessionId } from "../core/session-id.ts";
+import { debugLog } from "../debug/log.ts";
 import {
   discoverHistorySessions,
   replayDiscoveredHistorySession,
@@ -81,6 +82,7 @@ export async function loadHistorySessionPage(
   options: HistorySessionLoadOptions,
   cursor?: string,
 ): Promise<HistorySessionPage> {
+  const started = performance.now();
   const decodedCursor =
     cursor === undefined ? undefined : decodeHistoryCursor(cursor);
   if (cursor !== undefined && decodedCursor === undefined) {
@@ -113,6 +115,14 @@ export async function loadHistorySessionPage(
       replayDiscoveredHistorySession(options, discovered),
     ),
   );
+  debugLog("history", "page-loaded", {
+    rows: sessions.length,
+    records: ordered.length,
+    unavailable: sessions.filter(
+      ({ availability }) => availability !== "available",
+    ).length,
+    durationMs: Math.round(performance.now() - started),
+  });
   const first = selected[0];
   const last = selected[selected.length - 1];
   return {

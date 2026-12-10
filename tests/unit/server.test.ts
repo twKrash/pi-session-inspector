@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import WebSocket from "ws";
 
 import type { SessionReport } from "../../src/core/reports.ts";
+import { configureDebugLog, resetDebugLog } from "../../src/debug/log.ts";
 import { createUiCapabilities } from "../../src/ui/capabilities.ts";
 import type { RangeIntent } from "../../src/ui/range.ts";
 import {
@@ -1302,6 +1303,8 @@ test("a failing callback answers a bounded internal error without Pi diagnostics
     },
   });
   const lines: string[] = [];
+  const debugLines: string[] = [];
+  configureDebugLog({ enabled: true, sink: (line) => debugLines.push(line) });
   const original = process.stderr.write;
   process.stderr.write = ((chunk: string | Uint8Array) => {
     lines.push(String(chunk));
@@ -1317,8 +1320,34 @@ test("a failing callback answers a bounded internal error without Pi diagnostics
     ]);
     assert.equal(body.detail, "The request could not be completed.");
     assert.deepEqual(lines, []);
+    // The failure is traced by error name only, never its message or path.
+    const events = await debugLinesUntil(debugLines, 3);
+    assert.deepEqual(
+      events.slice(1).map(({ event, route, code, statusCode }) => ({
+        event,
+        route,
+        code,
+        statusCode,
+      })),
+      [
+        {
+          event: "request-failed",
+          route: "ui",
+          code: "Error",
+          statusCode: undefined,
+        },
+        {
+          event: "request-served",
+          route: "ui",
+          code: undefined,
+          statusCode: 500,
+        },
+      ],
+    );
+    assert.equal(debugLines.join("").includes("notes.txt"), false);
   } finally {
     process.stderr.write = original;
+    resetDebugLog();
     await closeInspectorServer();
   }
 });
@@ -1448,4 +1477,108 @@ test("owner shutdown closes an authenticated live socket and its channel", async
     ]),
     1001,
   );
+});
+
+/** Waits for a debug line the server writes after the client has its response. */
+async function debugLinesUntil(
+  lines: readonly string[],
+  count: number,
+): Promise<Record<string, unknown>[]> {
+  for (let attempt = 0; attempt < 100 && lines.length < count; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+}
+
+test("API requests leave one bounded debug line without ids or queries", async () => {
+  const lines: string[] = [];
+  configureDebugLog({ enabled: true, sink: (line) => lines.push(line) });
+  try {
+    const { context } = fixtureContext();
+    const server = await getInspectorServer(context);
+    const auth = await bearer(server);
+    await call(server, `/api/v1/reports/sessions/${SESSION_ID}`, {
+      headers: auth,
+    });
+    await call(server, "/api/v1/ui?x=1", {
+      headers: { Authorization: "Bearer wrong" },
+    });
+    await call(server, "/", {});
+    const events = await debugLinesUntil(lines, 3);
+    assert.deepEqual(
+      events.map(({ component, event, route, statusCode }) => ({
+        component,
+        event,
+        route,
+        statusCode,
+      })),
+      [
+        {
+          component: "ui",
+          event: "request-served",
+          route: "ui-session",
+          statusCode: 200,
+        },
+        {
+          component: "ui",
+          event: "request-served",
+          route: "session-report",
+          statusCode: 200,
+        },
+        {
+          component: "ui",
+          event: "request-served",
+          route: "ui",
+          statusCode: 401,
+        },
+      ],
+    );
+    assert.ok(Number(events[1]?.bytes) > 0);
+    assert.equal(
+      lines.some((line) => line.includes(SESSION_ID) || line.includes("x=1")),
+      false,
+    );
+  } finally {
+    resetDebugLog();
+  }
+});
+
+test("a request the browser abandons is logged as aborted", async () => {
+  const lines: string[] = [];
+  configureDebugLog({ enabled: true, sink: (line) => lines.push(line) });
+  const entered = deferred<void>();
+  const release = deferred<typeof SNAPSHOT>();
+  try {
+    const { context } = fixtureContext();
+    const server = await getInspectorServer({
+      ...context,
+      runtimeId: "runtime-abort",
+      loadUi: async () => {
+        entered.resolve();
+        return release.promise;
+      },
+    });
+    const auth = await bearer(server);
+    const { hostname, port } = new URL(server.origin);
+    const request = http.request({
+      hostname,
+      port: Number(port),
+      path: "/api/v1/ui",
+      headers: auth,
+      agent: false,
+    });
+    request.on("error", () => undefined);
+    request.end();
+    await entered.promise;
+    request.destroy();
+    const events = await debugLinesUntil(lines, 2);
+    assert.deepEqual(
+      events.slice(1).map(({ event, route }) => ({ event, route })),
+      [{ event: "request-aborted", route: "ui" }],
+    );
+  } finally {
+    release.resolve(SNAPSHOT);
+    resetDebugLog();
+    await closeInspectorServer("runtime-abort");
+  }
 });

@@ -22,6 +22,7 @@ import {
 } from "node:http";
 import { redactBoundedText } from "../core/redact.ts";
 import type { SessionReport } from "../core/reports.ts";
+import { debugLog, debugLogEnabled } from "../debug/log.ts";
 import type { InspectorBundle } from "./bundle.ts";
 import { createUiCapabilities } from "./capabilities.ts";
 import { decodeHistoryCursor } from "./history-page.ts";
@@ -631,12 +632,68 @@ async function handleRequest(
   sendProblem(res, "not-found", { head, reason: "route" });
 }
 
+const API_ROUTES: ReadonlyMap<string, string> = new Map([
+  ["/api/v1/ui", "ui"],
+  ["/api/v1/ui-session", "ui-session"],
+  ["/api/v1/reports/global", "global"],
+  ["/api/v1/reports/sessions", "history-page"],
+]);
+
+/** A fixed route name for an API path: never a session id or a query. */
+function apiRouteToken(url: string | undefined): string | undefined {
+  const path = (url ?? "").split("?", 1)[0] ?? "";
+  if (!path.startsWith("/api/")) return undefined;
+  if (path.startsWith("/api/v1/reports/sessions/")) return "session-report";
+  return API_ROUTES.get(path) ?? "api-unknown";
+}
+
+/** One debug line per API request, so a slow or abandoned load leaves a trace. */
+function traceRequest(req: IncomingMessage, res: ServerResponse): void {
+  // Diagnostics never alter a response or crash Pi: a throw is swallowed.
+  try {
+    const route = apiRouteToken(req.url);
+    if (route === undefined || !debugLogEnabled()) return;
+    const started = performance.now();
+    // Browsers send one request at a time per socket, so the written-byte delta
+    // is this response's size (headers included); HTTP pipelining over-counts.
+    const writtenBefore = req.socket.bytesWritten;
+    res.once("close", () => {
+      try {
+        const durationMs = Math.round(performance.now() - started);
+        if (!res.writableFinished) {
+          debugLog("ui", "request-aborted", { route, durationMs });
+          return;
+        }
+        debugLog("ui", "request-served", {
+          route,
+          statusCode: res.statusCode,
+          bytes: req.socket.bytesWritten - writtenBefore,
+          durationMs,
+        });
+      } catch {
+        // Diagnostic only.
+      }
+    });
+  } catch {
+    // Diagnostic only.
+  }
+}
+
 function dispatch(
   state: Running,
   req: IncomingMessage,
   res: ServerResponse,
 ): void {
-  void handleRequest(state, req, res).catch(() => {
+  traceRequest(req, res);
+  void handleRequest(state, req, res).catch((error: unknown) => {
+    try {
+      debugLog("ui", "request-failed", {
+        route: apiRouteToken(req.url),
+        code: error instanceof Error ? error.name : "unknown",
+      });
+    } catch {
+      // Diagnostic only; the bounded error response below still goes out.
+    }
     try {
       if (res.headersSent) {
         res.end();

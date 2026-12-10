@@ -4,6 +4,28 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [1.8.1] - 2026-12-10
+
+### Fixed
+
+- The browser UI no longer fails to load a History page, or the current-session
+  view, when a session has Pi 1.8 recorded usage. The page validator did not
+  know the `recordedUsage` composition part, so one such session made the whole
+  page show "The report could not be loaded" even though the server answered
+  200.
+
+### Added
+
+- With debug logging on, the local UI server writes one bounded line per API
+  request (route name, status, response bytes, duration; `request-aborted`
+  when the browser gives up and `request-failed` with the error name when a
+  handler throws; the live WebSocket is not traced), and History writes a page summary (rows, sessions
+  inspected, unavailable count, duration) and a `discovery-limited` line when
+  the aggregate session cap is reached. Lines carry no session ids, queries,
+  paths, or report content.
+- The browser console now names why a page or snapshot was rejected (an HTTP
+  status, or the index of the invalid History row) instead of failing silently.
+
 ## [1.8.0] - 2026-12-10
 
 ### Added

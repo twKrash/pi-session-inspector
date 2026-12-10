@@ -7,6 +7,7 @@ import {
   stat,
 } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { debugLog } from "../debug/log.ts";
 import { refusePiSessionFile } from "../safety/pi-session-file.ts";
 import { acquireMaintenanceLease } from "./lease.js";
 import {
@@ -127,6 +128,7 @@ export async function discoverHistory({
   }
   if (maxSessions !== null && sessionIds.length > maxSessions) {
     discoveryLimited = true;
+    debugLog("history", "discovery-limited", { records: maxSessions });
     diagnostics.add("history-limit-reached");
     sessionIds.length = maxSessions;
   }
