@@ -1,0 +1,140 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { calculateCost } from "@earendil-works/pi-ai";
+import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.models";
+
+import {
+  CLAUDE_BRIDGE_PRICES,
+  estimateClaudeBridgeCost,
+} from "../../src/core/claude-bridge-pricing.ts";
+import type { Usage } from "../../src/core/events.ts";
+
+const catalog = Object.values(ANTHROPIC_MODELS).filter(
+  (model) => !/-20\d{6}$/.test(model.id),
+);
+
+type Buckets = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+function zeroCostUsage(tokens: Buckets): Usage {
+  return {
+    totalTokens:
+      tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite,
+    cost: 0,
+    costProvenance: "catalog-estimate",
+    inputTokens: tokens.input,
+    outputTokens: tokens.output,
+    cacheReadTokens: tokens.cacheRead,
+    cacheWriteTokens: tokens.cacheWrite,
+    inputCost: 0,
+    outputCost: 0,
+    cacheReadCost: 0,
+    cacheWriteCost: 0,
+  };
+}
+
+test("price table matches the pi-ai anthropic catalog", () => {
+  const expected = Object.fromEntries(
+    catalog.map(({ id, cost }) => [
+      id,
+      {
+        input: cost.input,
+        output: cost.output,
+        cacheRead: cost.cacheRead,
+        cacheWrite: cost.cacheWrite,
+        ...(cost.tiers === undefined ? {} : { tiers: cost.tiers }),
+      },
+    ]),
+  );
+  assert.deepEqual(
+    CLAUDE_BRIDGE_PRICES,
+    expected,
+    `Update src/core/claude-bridge-pricing.ts to:\n${JSON.stringify(expected, null, 2)}`,
+  );
+});
+
+test("estimate equals pi-ai calculateCost for every catalog model", () => {
+  const samples: Buckets[] = [
+    { input: 2, output: 497, cacheRead: 55_093, cacheWrite: 4_844 },
+    { input: 100_000, output: 10, cacheRead: 0, cacheWrite: 0 },
+    { input: 100_001, output: 10, cacheRead: 0, cacheWrite: 0 },
+    { input: 40_000, output: 10, cacheRead: 40_000, cacheWrite: 30_000 },
+  ];
+  for (const model of catalog) {
+    for (const tokens of samples) {
+      const estimated = estimateClaudeBridgeCost(zeroCostUsage(tokens), {
+        provider: "claude-bridge",
+        model: model.id,
+      });
+      const piUsage = {
+        ...tokens,
+        totalTokens: 0,
+        cost: {
+          input: 0,
+          output: 0,
+          cacheRead: 0,
+          cacheWrite: 0,
+          total: 0,
+        },
+      };
+      const expected = calculateCost(model, piUsage);
+      const label = `${model.id} ${JSON.stringify(tokens)}`;
+      assert.ok(Math.abs(estimated.cost - expected.total) < 1e-12, label);
+      assert.ok(
+        Math.abs((estimated.inputCost ?? -1) - expected.input) < 1e-12,
+        label,
+      );
+      assert.ok(
+        Math.abs((estimated.outputCost ?? -1) - expected.output) < 1e-12,
+        label,
+      );
+      assert.ok(
+        Math.abs((estimated.cacheReadCost ?? -1) - expected.cacheRead) < 1e-12,
+        label,
+      );
+      assert.ok(
+        Math.abs((estimated.cacheWriteCost ?? -1) - expected.cacheWrite) <
+          1e-12,
+        label,
+      );
+      assert.equal(estimated.costProvenance, "catalog-estimate", label);
+    }
+  }
+});
+
+test("leaves non-bridge, priced, unknown-model and empty usage unchanged", () => {
+  const base = zeroCostUsage({
+    input: 10,
+    output: 10,
+    cacheRead: 10,
+    cacheWrite: 10,
+  });
+  const bridge = { provider: "claude-bridge", model: "claude-opus-5-5" };
+  const withoutBucket = (
+    [
+      "inputTokens",
+      "outputTokens",
+      "cacheReadTokens",
+      "cacheWriteTokens",
+    ] as const
+  ).map((field): Usage => ({ ...base, [field]: undefined }));
+  const cases: [Usage, Record<string, unknown>][] = [
+    [base, { provider: "anthropic", model: "claude-opus-5-5" }],
+    [{ ...base, cost: 0.5, costProvenance: "provider" }, bridge],
+    [base, { provider: "claude-bridge", model: "claude-mythos-5-1" }],
+    [base, { provider: "claude-bridge", model: 42 }],
+    [{ ...base, totalTokens: 0 }, bridge],
+    ...withoutBucket.map((usage): [Usage, Record<string, unknown>] => [
+      usage,
+      bridge,
+    ]),
+  ];
+  for (const [usage, owner] of cases) {
+    assert.equal(estimateClaudeBridgeCost(usage, owner), usage);
+  }
+});
