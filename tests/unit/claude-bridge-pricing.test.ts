@@ -128,6 +128,12 @@ test("leaves non-bridge, priced, unknown-model and empty usage unchanged", () =>
     [{ ...base, cost: 0.5, costProvenance: "provider" }, bridge],
     [base, { provider: "claude-bridge", model: "claude-mythos-5-1" }],
     [base, { provider: "claude-bridge", model: 42 }],
+    ...["constructor", "toString", "__proto__"].map(
+      (model): [Usage, Record<string, unknown>] => [
+        base,
+        { provider: "claude-bridge", model },
+      ],
+    ),
     [{ ...base, totalTokens: 0 }, bridge],
     ...withoutBucket.map((usage): [Usage, Record<string, unknown>] => [
       usage,

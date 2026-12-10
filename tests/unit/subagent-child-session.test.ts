@@ -65,23 +65,17 @@ test("a linked child sums native usage, one model, and distinct tool calls", () 
   assert.equal(projection?.toolCalls, 2);
 });
 
-test("a linked claude-bridge child reports the estimated API-equivalent cost", () => {
+test("a linked claude-bridge child keeps its persisted zero cost (ADR 0030)", () => {
   const projection = project([
     header(),
     assistant("a1", null, {
       provider: "claude-bridge",
       model: "claude-opus-5-5",
-      usage: {
-        ...usage(1000, 0),
-        cacheRead: 0,
-        cacheWrite: 0,
-      },
+      usage: { ...usage(1000, 0), cacheRead: 0, cacheWrite: 0 },
     }),
   ]);
-  assert.ok(
-    Math.abs((projection?.usage?.cost ?? 0) - (1000 * 4) / 1e6) < 1e-12,
-  );
-  assert.equal(projection?.usage?.costProvenance, "catalog-estimate");
+  assert.equal(projection?.usage?.totalTokens, 1000);
+  assert.equal(projection?.usage?.cost, 0);
 });
 
 test("a header that does not name the exact parent is unsupported", () => {

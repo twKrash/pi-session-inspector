@@ -13,7 +13,8 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
   labelled as a catalog estimate (ADR 0030). Totals, breakdowns and daily
   charts include it.
 - Limits: all cache writes are priced at the 5-minute rate, so the estimate can
-  run low; models missing from the price table (such as gated ones) stay at $0.
+  run low; models missing from the price table (such as gated ones) stay at $0;
+  subagent run costs are not estimated.
 
 ## [1.8.1] - 2026-12-10
 

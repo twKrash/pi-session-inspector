@@ -78,7 +78,7 @@ function projectUsage(messages: readonly Record<string, unknown>[]): {
   let usage: Usage | undefined;
   let summed = 0;
   for (const message of messages) {
-    const sum = sumUsage(usage, readUsage(message.usage, message));
+    const sum = sumUsage(usage, readUsage(message.usage));
     if (sum !== usage) {
       usage = sum;
       summed++;

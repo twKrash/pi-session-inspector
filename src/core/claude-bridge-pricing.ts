@@ -112,8 +112,11 @@ export function estimateClaudeBridgeCost(
   usage: Usage,
   owner: Record<string, unknown>,
 ): Usage {
+  // Own keys only: a model named like an Object.prototype member is unknown.
   const price =
-    owner.provider === "claude-bridge" && typeof owner.model === "string"
+    owner.provider === "claude-bridge" &&
+    typeof owner.model === "string" &&
+    Object.hasOwn(CLAUDE_BRIDGE_PRICES, owner.model)
       ? CLAUDE_BRIDGE_PRICES[owner.model]
       : undefined;
   const { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens } =
