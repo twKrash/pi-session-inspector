@@ -4,6 +4,17 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-10
+
+### Added
+
+- claude-bridge (Claude Code subscription) turns, which Pi records at $0, now
+  report an API-equivalent cost estimate from the Anthropic price catalog,
+  labelled as a catalog estimate (ADR 0030). Totals, breakdowns and daily
+  charts include it.
+- Limits: all cache writes are priced at the 5-minute rate, so the estimate can
+  run low; models missing from the price table (such as gated ones) stay at $0.
+
 ## [1.8.1] - 2026-12-10
 
 ### Fixed

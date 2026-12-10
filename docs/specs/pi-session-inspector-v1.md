@@ -1069,6 +1069,15 @@ inferred from output or added to `totalTokens`. `cacheWrite` remains the
 displayed cache-write bucket; no separate `cacheWrite1h` metric is exposed in
 this contract.
 
+claude-bridge turns are the one exception to the persisted-cost authority
+([ADR 0030](../architecture/adr/0030-claude-bridge-cost-estimate.md)). When an
+assistant turn, Pi 1.8 `usage` entry, or replayed child-session turn has
+`provider: "claude-bridge"`, a persisted total of 0, more than zero tokens, all
+four token buckets, and a model in Inspector's claude-bridge price table, its
+per-bucket and total costs are replaced at read time by the API-equivalent
+estimate (tokens × catalog rate, pi-ai tier rule, all cache writes at the
+5-minute rate) and labelled `catalog-estimate`. Other records are unchanged.
+
 The shared report projection exposes these buckets with independent token and
 cost coverage:
 
