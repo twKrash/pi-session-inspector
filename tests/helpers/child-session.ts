@@ -22,6 +22,7 @@ export const assistant = (
   id: string,
   parentId: string | null,
   options: {
+    provider?: string;
     model?: unknown;
     usage?: unknown;
     toolCalls?: string[];
@@ -34,7 +35,7 @@ export const assistant = (
     timestamp: "2026-11-02T00:00:01.000Z",
     message: {
       role: "assistant",
-      provider: "fixture-provider",
+      provider: options.provider ?? "fixture-provider",
       model: "model" in options ? options.model : "fixture-model",
       ...("usage" in options ? { usage: options.usage } : {}),
       content: (options.toolCalls ?? []).map((callId) => ({

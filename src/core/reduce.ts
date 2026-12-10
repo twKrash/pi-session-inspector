@@ -1,3 +1,4 @@
+import { estimateClaudeBridgeCost } from "./claude-bridge-pricing.ts";
 import { combineCostProvenance } from "./cost-provenance.ts";
 import {
   usageFieldCoverage,
@@ -68,7 +69,7 @@ export function reduceEntries(
 
   for (const entry of entries) {
     if (entry.type === "usage") {
-      const observed = readUsage(entry.usage);
+      const observed = readUsage(entry.usage, entry);
       recordedUsage.push({
         id: entry.id,
         timestamp: entry.timestamp,
@@ -89,7 +90,9 @@ export function reduceEntries(
     if (entry.type === "message" && isRecord(entry.message)) {
       const message = entry.message;
       if (message.role === "assistant") {
-        const generationUsage = readUsage(message.usage) ?? { ...zeroUsage };
+        const generationUsage = readUsage(message.usage, message) ?? {
+          ...zeroUsage,
+        };
         const generation = {
           id: `generation:${entry.id}`,
           timestamp: entry.timestamp,
@@ -284,21 +287,26 @@ export function addUsage(left: Usage, right: Usage): Usage {
 /**
  * A missing, malformed, or out-of-range usage record stays absent so unknown
  * never becomes a fabricated zero. Exported so canonical presence checks share
- * the exact reducer validation (spec §7.2 gate 8).
+ * the exact reducer validation (spec §7.2 gate 8). With an `owner` (the turn
+ * or usage entry), a zero-cost claude-bridge turn is priced (ADR 0030).
  */
-export function readUsage(value: unknown): Usage | undefined {
+export function readUsage(
+  value: unknown,
+  owner?: Record<string, unknown>,
+): Usage | undefined {
   if (!isRecord(value) || !isRecord(value.cost)) return undefined;
   if (!isBoundedTokens(value.totalTokens) || !isBoundedCost(value.cost.total)) {
     return undefined;
   }
   const costProvenance = readCostProvenance(value.cost.totalFromProvider);
-  return {
+  const usage: Usage = {
     totalTokens: value.totalTokens,
     cost: value.cost.total,
     ...(costProvenance === undefined ? {} : { costProvenance }),
     ...readOptionalTokens(value),
     ...readOptionalCosts(value.cost),
   };
+  return owner === undefined ? usage : estimateClaudeBridgeCost(usage, owner);
 }
 
 function readCostProvenance(

@@ -1,0 +1,9 @@
+{
+  "producer": "pi-claude-bridge",
+  "version": "0.13.3",
+  "source": "https://www.npmjs.com/package/pi-claude-bridge",
+  "surface": "Pi session v3 assistant message and Pi 1.8 usage entry written through the claude-bridge provider",
+  "synthetic": true,
+  "fixture": "usage-estimate.jsonl",
+  "notes": "Sanitized: a zero-cost claude-bridge turn (catalog model), a provider-cost turn, a zero-cost gated-model bridge turn absent from the price table, and a zero-cost bridge recorded-usage entry."
+}

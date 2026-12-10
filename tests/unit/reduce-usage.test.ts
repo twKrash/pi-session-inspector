@@ -182,6 +182,33 @@ test("preserves Pi 1.5.0 provider versus catalog cost provenance and leaves unma
   );
 });
 
+test("estimates claude-bridge zero-cost turns from the price table", () => {
+  const text = readFileSync(
+    "tests/fixtures/pi/claude-bridge/usage-estimate.jsonl",
+    "utf8",
+  );
+  const session = parseSessionJsonl(text);
+  const reduced = reduceEntries(session.id, session.entries);
+  const [bridge, provider, gated] = reduced.generations.map((g) => g.usage);
+  // opus-5-5: $4 input, $20 output, $0.2 cache read, $5 cache write per 1M.
+  const bridgeCost = (2 * 4 + 97 * 20 + 54904 * 0.2 + 189 * 5) / 1e6;
+  assert.ok(Math.abs((bridge?.cost ?? 0) - bridgeCost) < 1e-12);
+  assert.equal(bridge?.costProvenance, "catalog-estimate");
+  assert.equal(provider?.cost, 0.12);
+  assert.equal(gated?.cost, 0);
+  const recordedCost = (1000 * 4) / 1e6;
+  assert.ok(
+    Math.abs((reduced.recordedUsage?.[0]?.usage?.cost ?? 0) - recordedCost) <
+      1e-12,
+  );
+  const report = toSessionReport(reduced);
+  assert.ok(
+    Math.abs((report.usage?.cost ?? 0) - (bridgeCost + 0.12 + recordedCost)) <
+      1e-9,
+  );
+  assert.equal(report.usage?.costProvenance, "mixed");
+});
+
 test("keeps pi-subagents child usage outside native session totals", async () => {
   const text = readFileSync(
     "tests/fixtures/pi-subagents/0.86.0/configured-wait-tool.jsonl",
