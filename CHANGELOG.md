@@ -16,13 +16,15 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ### Added
 
-- With debug logging on, the local UI server writes one bounded line per API
-  request (route name, status, response bytes, duration; `request-aborted`
-  when the browser gives up and `request-failed` with the error name when a
-  handler throws; the live WebSocket is not traced), and History writes a page summary (rows, sessions
-  inspected, unavailable count, duration) and a `discovery-limited` line when
-  the aggregate session cap is reached. Lines carry no session ids, queries,
-  paths, or report content.
+- With debug logging on, the local UI server writes one bounded completion
+  line per API request (route name, status, approximate bytes written,
+  duration; `request-aborted` instead when the browser gives up). A handler
+  that throws also writes `request-failed` with the error name, followed by the
+  completion line with status 500. The byte count is a socket-write delta, so
+  pipelined requests can over-count; the live WebSocket is not traced. History
+  writes a page summary (rows, sessions inspected, unavailable count,
+  duration) and a `discovery-limited` line when the aggregate session cap is
+  reached. Lines carry no session ids, queries, paths, or report content.
 - The browser console now names why a page or snapshot was rejected (an HTTP
   status, or the index of the invalid History row) instead of failing silently.
 
