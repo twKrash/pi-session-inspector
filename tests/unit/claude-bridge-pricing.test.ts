@@ -9,7 +9,8 @@ import {
   estimateClaudeBridgeCost,
   estimateClaudeBridgeRunCost,
 } from "../../src/core/claude-bridge-pricing.ts";
-import type { Usage } from "../../src/core/events.ts";
+import type { SessionEntry, Usage } from "../../src/core/events.ts";
+import { reduceEntries } from "../../src/core/reduce.ts";
 
 const catalog = Object.values(ANTHROPIC_MODELS).filter(
   (model) => !/-20\d{6}$/.test(model.id),
@@ -143,6 +144,90 @@ test("leaves non-bridge, priced, unknown-model and empty usage unchanged", () =>
   ];
   for (const [usage, owner] of cases) {
     assert.equal(estimateClaudeBridgeCost(usage, owner), usage);
+  }
+});
+
+/** A foreground `subagent` call whose result carries Pi's child usage sum. */
+function subagentToolResult(
+  toolName: string,
+  models: unknown[],
+): SessionEntry[] {
+  return [
+    {
+      type: "message",
+      id: "call",
+      parentId: null,
+      timestamp: "2026-12-11T08:50:00.000Z",
+      message: {
+        role: "assistant",
+        content: [{ type: "toolCall", id: "call-1", name: toolName }],
+      },
+    },
+    {
+      type: "message",
+      id: "result",
+      parentId: "call",
+      timestamp: "2026-12-11T08:50:30.000Z",
+      message: {
+        role: "toolResult",
+        toolCallId: "call-1",
+        toolName,
+        isError: false,
+        content: [],
+        // Shape observed on a real pi-subagents 0.90.0 foreground run.
+        details: {
+          mode: "single",
+          results: models.map((model) => ({ agent: "scout", model })),
+        },
+        usage: {
+          input: 2,
+          output: 4,
+          cacheRead: 0,
+          cacheWrite: 13_735,
+          totalTokens: 13_741,
+          cost: {
+            input: 0,
+            output: 0,
+            cacheRead: 0,
+            cacheWrite: 0,
+            total: 0,
+          },
+        },
+      },
+    },
+  ] as unknown as SessionEntry[];
+}
+
+test("prices a claude-bridge subagent tool result's child usage in native totals", () => {
+  // sonnet-5-5: $2 input, $10 output, $2.5 cache write per 1M.
+  const expected = (2 * 2 + 4 * 10 + 13_735 * 2.5) / 1e6;
+  for (const models of [
+    ["claude-bridge/claude-sonnet-5-5:low"],
+    ["claude-bridge/claude-sonnet-5-5", "claude-bridge/claude-sonnet-5-5"],
+  ]) {
+    const reduced = reduceEntries("s", subagentToolResult("subagent", models));
+    assert.equal(reduced.tools[0]?.usage?.cost, expected, String(models));
+    assert.equal(reduced.tools[0]?.usage?.costProvenance, "catalog-estimate");
+    assert.equal(reduced.usage.cost, expected);
+    assert.equal(reduced.usage.totalTokens, 13_741);
+  }
+  for (const [toolName, models] of [
+    [
+      "subagent",
+      ["claude-bridge/claude-sonnet-5-5", "claude-bridge/claude-opus-5-5"],
+    ],
+    ["subagent", ["claude-bridge/claude-sonnet-5-5", undefined]],
+    ["subagent", ["claude-bridge/claude-haiku-5-5"]],
+    ["subagent", ["openai/gpt-6.1-sol"]],
+    ["subagent", []],
+    ["other_tool", ["claude-bridge/claude-sonnet-5-5"]],
+  ] as const) {
+    const reduced = reduceEntries(
+      "s",
+      subagentToolResult(toolName, [...models]),
+    );
+    assert.equal(reduced.usage.cost, 0, `${toolName} ${String(models)}`);
+    assert.equal(reduced.usage.totalTokens, 13_741);
   }
 });
 

@@ -161,11 +161,7 @@ export function estimateClaudeBridgeRunCost(
   tokens: ClaudeBridgeTokens,
   model: unknown,
 ): number | undefined {
-  const id =
-    typeof model === "string"
-      ? /^claude-bridge\/([^:]+)(?::[^:]*)?$/.exec(model)?.[1]
-      : undefined;
-  const price = priceFor({ provider: "claude-bridge", model: id });
+  const price = priceFor(labelOwner(model));
   if (price === undefined || price.tiers !== undefined) return undefined;
   return (
     (price.input * tokens.input +
@@ -174,6 +170,62 @@ export function estimateClaudeBridgeRunCost(
       price.cacheWrite * tokens.cacheWrite) *
     PER_TOKEN
   );
+}
+
+/** Child results read for one shared label; more stays unpriced. */
+const MAX_LABELLED_RESULTS = 256;
+
+/**
+ * Prices the zero-cost usage Pi persists on a pi-subagents `subagent` tool
+ * result (the sum of its foreground children) when every `details.results[]`
+ * child carries the same `claude-bridge/<id>[:thinking]` label. Tiered models
+ * stay unpriced, as for run summaries; any other usage is returned unchanged.
+ */
+export function estimateClaudeBridgeToolResultCost(
+  usage: Usage,
+  message: Record<string, unknown>,
+): Usage {
+  const owner = labelOwner(
+    message.toolName === "subagent"
+      ? sharedResultModel(message.details)
+      : undefined,
+  );
+  const price = priceFor(owner);
+  return price === undefined || price.tiers !== undefined
+    ? usage
+    : estimateClaudeBridgeCost(usage, owner);
+}
+
+/** The one `model` every `details.results[]` child shares, else undefined. */
+function sharedResultModel(details: unknown): string | undefined {
+  const results = isRecord(details) ? details.results : undefined;
+  if (
+    !Array.isArray(results) ||
+    results.length === 0 ||
+    results.length > MAX_LABELLED_RESULTS
+  ) {
+    return undefined;
+  }
+  const models = new Set(
+    results.map((result: unknown) =>
+      isRecord(result) ? result.model : undefined,
+    ),
+  );
+  const [model] = models;
+  return models.size === 1 && typeof model === "string" ? model : undefined;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** The owner a `claude-bridge/<id>[:thinking]` producer label names. */
+function labelOwner(label: unknown): Record<string, unknown> {
+  const id =
+    typeof label === "string"
+      ? /^claude-bridge\/([^:]+)(?::[^:]*)?$/.exec(label)?.[1]
+      : undefined;
+  return { provider: "claude-bridge", model: id };
 }
 
 function priceFor(

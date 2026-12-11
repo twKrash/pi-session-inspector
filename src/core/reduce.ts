@@ -1,4 +1,7 @@
-import { estimateClaudeBridgeCost } from "./claude-bridge-pricing.ts";
+import {
+  estimateClaudeBridgeCost,
+  estimateClaudeBridgeToolResultCost,
+} from "./claude-bridge-pricing.ts";
 import { combineCostProvenance } from "./cost-provenance.ts";
 import {
   usageFieldCoverage,
@@ -155,7 +158,11 @@ export function reduceEntries(
         // Usage comes from the first result that observed it and is counted once
         // per call id, so a usage-less first result never discards a later
         // observed value and a duplicate never double counts.
-        const resultUsage = readUsage(message.usage);
+        const observedUsage = readUsage(message.usage);
+        const resultUsage =
+          observedUsage === undefined
+            ? undefined
+            : estimateClaudeBridgeToolResultCost(observedUsage, message);
         if (
           tool !== undefined &&
           resultUsage !== undefined &&

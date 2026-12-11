@@ -1077,7 +1077,9 @@ four token buckets, and a model in Inspector's claude-bridge price table, its
 per-bucket and total costs are replaced at read time by the API-equivalent
 estimate (tokens × catalog rate, pi-ai tier rule, all cache writes at the
 5-minute rate) and labelled `catalog-estimate`; replayed child-session turns are read the same
-way. Agent runs are priced too: a pi-subagents run summary with all four token
+way, and so is the usage Pi persists on a `subagent` tool result when every
+`details.results[]` child shares one non-tiered `claude-bridge/<id>[:thinking]`
+label. Agent runs are priced too: a pi-subagents run summary with all four token
 buckets, `cost: 0`, and a `claude-bridge/<id>[:thinking]` model label gets its
 summed buckets priced (tiered models excepted), and in child enrichment a
 persisted run cost of exactly 0 gives way to a positive cost from the replayed

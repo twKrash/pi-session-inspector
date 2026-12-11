@@ -18,6 +18,9 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
   run summary, or per turn from the child's own session file when Inspector
   replays it. A run summary for a tiered model (Haiku 5.5), or an async run
   whose only usage is its lifecycle `status.json`, stays at $0.
+- The child usage Pi records on a foreground `subagent` tool result is priced
+  the same way, so the session total now includes foreground claude-bridge
+  subagent cost instead of counting its tokens at $0.
 
 ## [1.8.1] - 2026-12-10
 

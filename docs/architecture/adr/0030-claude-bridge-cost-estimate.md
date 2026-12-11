@@ -12,6 +12,8 @@ pi-claude-bridge serves Claude through a Claude Code subscription and registers 
 
 When Inspector reads usage for a session's assistant turn or Pi 1.8 `usage` entry, and the owner's `provider` is `claude-bridge`, the persisted total is 0, `totalTokens` is above 0, all four token buckets are present, and the model id is in `src/core/claude-bridge-pricing.ts`, it replaces the zero costs with the API-equivalent estimate: per-bucket cost = tokens × USD per 1M token rate, total = their sum, labelled `catalog-estimate`. Replayed child-session turns are read the same way.
 
+Pi also persists a foreground pi-subagents run's summed child usage on the parent `subagent` tool-result message (`message.usage`, no `provider`, `cost.total: 0`), and that record counts toward native totals. When every `details.results[]` child carries the same `claude-bridge/<id>[:thinking]` label, that usage is priced per bucket the same way. Mixed or missing labels, more than 256 children, and tiered models stay unpriced, as for run summaries.
+
 Agent runs (pi-subagents) are priced from two sources:
 
 - A run summary (`results[].usage` with all four token buckets and `cost: 0`) whose `model` label is `claude-bridge/<id>[:thinking]` gets its summed buckets priced. Tiered models are skipped, because a sum over a run's turns cannot pick the per-request tier.
