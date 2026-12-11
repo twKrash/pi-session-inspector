@@ -34,3 +34,4 @@ Amend an ADR only to correct it. Add a superseding ADR for a changed decision.
 | [0027](0027-localhost-live-websocket-deltas.md) | Same-process WebSocket deltas for the localhost UI |
 | [0028](0028-explicit-child-session-replay.md) | Explicit child-session replay for persisted async and workflow subagents |
 | [0029](0029-pi-supplied-session-file-locator.md) | Pi-supplied session file locator |
+| [0030](0030-claude-bridge-cost-estimate.md) | claude-bridge API-equivalent cost estimate |

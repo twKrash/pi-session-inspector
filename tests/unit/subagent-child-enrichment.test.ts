@@ -117,6 +117,42 @@ test("a persisted field is never overwritten", () => {
   assert.equal(kept?.run.usage?.cost, 0.5, "an absent field is still filled");
 });
 
+test("a persisted zero run cost gives way to a priced child file (ADR 0030)", () => {
+  const priced = projection({
+    usage: {
+      totalTokens: 100,
+      cost: 0.004,
+      costProvenance: "catalog-estimate",
+      inputCost: 0.004,
+    },
+  });
+  const [repriced] = apply(
+    [observation(LAUNCH, { usage: { totalTokens: 1000, cost: 0 } })],
+    [[LAUNCH, priced]],
+  );
+  assert.deepEqual(repriced?.run.usage, {
+    totalTokens: 1000,
+    cost: 0.004,
+    costProvenance: "catalog-estimate",
+    inputCost: 0.004,
+  });
+  const [unpriced] = apply(
+    [observation(LAUNCH, { usage: { totalTokens: 1000, cost: 0 } })],
+    [[LAUNCH, projection({ usage: { totalTokens: 100, cost: 0 } })]],
+  );
+  assert.deepEqual(unpriced?.run.usage, { totalTokens: 1000, cost: 0 });
+  const [kept] = apply(
+    [
+      observation(LAUNCH, {
+        usage: { totalTokens: 1000, cost: 0.2, costProvenance: "provider" },
+      }),
+    ],
+    [[LAUNCH, priced]],
+  );
+  assert.equal(kept?.run.usage?.cost, 0.2);
+  assert.equal(kept?.run.usage?.costProvenance, "provider");
+});
+
 test("a field persisted on a sibling observation of the same run blocks the fill", () => {
   const aliases = [
     { sourceIdentity: LAUNCH, canonicalIdentity: "c", publicId: "run-1" },

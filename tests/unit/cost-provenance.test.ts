@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   combineCostProvenance,
   foldCostProvenance,
+  isCostProvenance,
 } from "../../src/core/cost-provenance.ts";
 import type { Usage } from "../../src/core/events.ts";
 import { roundCost } from "../../src/core/rounding.ts";
@@ -26,6 +27,15 @@ const add = (left: Usage, right: Usage): Usage => {
     costProvenance,
   );
 };
+
+test("isCostProvenance accepts exactly the three published labels", () => {
+  for (const label of ["provider", "catalog-estimate", "mixed"]) {
+    assert.equal(isCostProvenance(label), true, label);
+  }
+  for (const value of ["estimate", "", undefined, null, 0, {}]) {
+    assert.equal(isCostProvenance(value), false, String(value));
+  }
+});
 
 test("a zero-usage provider record adds no evidence to a nonzero catalog record, in either order", () => {
   const zero = part(0, 0, "provider");

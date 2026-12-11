@@ -4,7 +4,7 @@ Read [research](docs/research/pi-ecosystem.md), [spec](docs/specs/pi-session-ins
 
 ## Non-negotiable invariants
 
-1. Pi persisted data is billing/source authority. Never write Pi session JSONL; `appendEntry` tracking marker is sole exception.
+1. Pi persisted data is billing/source authority, except zero-cost claude-bridge turns and subagent runs, which ADR 0030 prices at read time. Never write Pi session JSONL; `appendEntry` tracking marker is sole exception.
 2. Inspector is observer-only. Hook/telemetry/storage errors must be swallowed and never alter Pi execution.
 3. No prompt, response, raw tool args/results, provider payload, secret, or unbounded/unredacted producer string enters Inspector WAL/report diagnostics. Bounded redacted telemetry state is permitted only by ADR 0010.
 4. Native usage is counted once. Child usage is a breakdown, never parent additive total.
