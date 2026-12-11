@@ -5,5 +5,6 @@
   "surface": "Pi session v3 assistant message and Pi 1.8 usage entry written through the claude-bridge provider",
   "synthetic": true,
   "fixture": "usage-estimate.jsonl",
-  "notes": "Sanitized: a zero-cost claude-bridge turn (catalog model), a provider-cost turn, a zero-cost gated-model bridge turn absent from the price table, and a zero-cost bridge recorded-usage entry."
+  "fixtures": ["usage-estimate.jsonl", "subagent-runs.jsonl"],
+  "notes": "Sanitized: a zero-cost claude-bridge turn (catalog model), a provider-cost turn, a zero-cost gated-model bridge turn absent from the price table, and a zero-cost bridge recorded-usage entry; subagent-runs.jsonl holds a pi-subagents foreground result with a zero-cost claude-bridge opus run and a tiered haiku run."
 }

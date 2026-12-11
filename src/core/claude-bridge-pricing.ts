@@ -145,6 +145,37 @@ export function estimateClaudeBridgeCost(
   };
 }
 
+export type ClaudeBridgeTokens = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+};
+
+/**
+ * Prices a pi-subagents run summary whose model label is
+ * `claude-bridge/<id>[:thinking]`. Tiered models return `undefined`: a sum over
+ * a run's turns cannot pick the per-request tier.
+ */
+export function estimateClaudeBridgeRunCost(
+  tokens: ClaudeBridgeTokens,
+  model: unknown,
+): number | undefined {
+  const id =
+    typeof model === "string"
+      ? /^claude-bridge\/([^:]+)(?::[^:]*)?$/.exec(model)?.[1]
+      : undefined;
+  const price = priceFor({ provider: "claude-bridge", model: id });
+  if (price === undefined || price.tiers !== undefined) return undefined;
+  return (
+    (price.input * tokens.input +
+      price.output * tokens.output +
+      price.cacheRead * tokens.cacheRead +
+      price.cacheWrite * tokens.cacheWrite) *
+    PER_TOKEN
+  );
+}
+
 function priceFor(
   owner: Record<string, unknown>,
 ): ClaudeBridgePrice | undefined {

@@ -62,6 +62,8 @@ export type AgentRunEffortCoverage = {
 export type AgentRunUsage = {
   totalTokens?: number;
   cost?: number;
+  /** Source of `cost`; absent when unknown. */
+  costProvenance?: CostProvenance;
   inputTokens?: number;
   outputTokens?: number;
   cacheReadTokens?: number;

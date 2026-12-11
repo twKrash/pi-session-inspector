@@ -120,14 +120,8 @@ function planFill(
   group: readonly AgentRunSourceObservation[],
   projection: ChildSessionProjection,
 ): Fill {
-  const persisted = persistedUsage(group);
-  const filled: AgentRunUsage = {};
-  for (const field of USAGE_FIELDS) {
-    const value = projection.usage?.[field];
-    if (value !== undefined && persisted[field] === undefined) {
-      filled[field] = value;
-    }
-  }
+  const persisted = withoutUnpricedZero(persistedUsage(group), projection);
+  const filled = missingUsage(persisted, projection.usage);
   const { model, toolCalls } = projection;
   return {
     ...(model === undefined || group.some(({ run }) => run.model !== undefined)
@@ -142,6 +136,24 @@ function planFill(
   };
 }
 
+/** The child usage fields `persisted` lacks; provenance travels with `cost`. */
+function missingUsage(
+  persisted: AgentRunUsage,
+  child: ChildSessionProjection["usage"],
+): AgentRunUsage {
+  const filled: AgentRunUsage = {};
+  for (const field of USAGE_FIELDS) {
+    const value = child?.[field];
+    if (value !== undefined && persisted[field] === undefined) {
+      filled[field] = value;
+    }
+  }
+  if (filled.cost !== undefined && child?.costProvenance !== undefined) {
+    filled.costProvenance = child.costProvenance;
+  }
+  return filled;
+}
+
 /** The latest observation that defines a usage field decides it, field by field. */
 function persistedUsage(
   group: readonly AgentRunSourceObservation[],
@@ -152,8 +164,33 @@ function persistedUsage(
       const value = run.usage?.[field];
       if (value !== undefined) merged[field] = value;
     }
+    // Provenance qualifies the cost it was published with.
+    if (run.usage?.cost !== undefined) {
+      if (run.usage.costProvenance === undefined) delete merged.costProvenance;
+      else merged.costProvenance = run.usage.costProvenance;
+    }
   }
   return merged;
+}
+
+/**
+ * ADR 0030: a persisted run cost of exactly 0 beside a positive cost in the
+ * child file is no price (pi-subagents sums the zero claude-bridge turns), so
+ * the whole cost group then comes from the child file.
+ */
+function withoutUnpricedZero(
+  persisted: AgentRunUsage,
+  projection: ChildSessionProjection,
+): AgentRunUsage {
+  if (persisted.cost !== 0 || !((projection.usage?.cost ?? 0) > 0)) {
+    return persisted;
+  }
+  const tokens: AgentRunUsage = {};
+  for (const field of TOKEN_FIELDS) {
+    const value = persisted[field];
+    if (value !== undefined) tokens[field] = value;
+  }
+  return tokens;
 }
 
 function fillRun(run: AgentRun, fill: Fill): AgentRun {
@@ -181,7 +218,10 @@ function sameUsage(
   current: AgentRunUsage | undefined,
   merged: AgentRunUsage,
 ): boolean {
-  return USAGE_FIELDS.every((field) => current?.[field] === merged[field]);
+  return (
+    current?.costProvenance === merged.costProvenance &&
+    USAGE_FIELDS.every((field) => current?.[field] === merged[field])
+  );
 }
 
 function raisedCoverage(

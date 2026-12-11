@@ -7,6 +7,7 @@ import { ANTHROPIC_MODELS } from "@earendil-works/pi-ai/providers/anthropic.mode
 import {
   CLAUDE_BRIDGE_PRICES,
   estimateClaudeBridgeCost,
+  estimateClaudeBridgeRunCost,
 } from "../../src/core/claude-bridge-pricing.ts";
 import type { Usage } from "../../src/core/events.ts";
 
@@ -142,5 +143,35 @@ test("leaves non-bridge, priced, unknown-model and empty usage unchanged", () =>
   ];
   for (const [usage, owner] of cases) {
     assert.equal(estimateClaudeBridgeCost(usage, owner), usage);
+  }
+});
+
+test("prices a subagent run summary by its claude-bridge model label", () => {
+  const tokens = {
+    input: 58,
+    output: 20_501,
+    cacheRead: 1_116_586,
+    cacheWrite: 57_694,
+  };
+  // opus-5-5: $4 input, $20 output, $0.2 cache read, $5 cache write per 1M.
+  const expected = (58 * 4 + 20_501 * 20 + 1_116_586 * 0.2 + 57_694 * 5) / 1e6;
+  for (const model of [
+    "claude-bridge/claude-opus-5-5:high",
+    "claude-bridge/claude-opus-5-5",
+  ]) {
+    const cost = estimateClaudeBridgeRunCost(tokens, model);
+    assert.ok(Math.abs((cost ?? -1) - expected) < 1e-12, model);
+  }
+  for (const model of [
+    // A sum over turns cannot pick the per-request tier.
+    "claude-bridge/claude-haiku-5-5",
+    "anthropic/claude-opus-5-5",
+    "claude-bridge/claude-mythos-5-1",
+    "claude-bridge/constructor",
+    "claude-opus-5-5",
+    42,
+    undefined,
+  ]) {
+    assert.equal(estimateClaudeBridgeRunCost(tokens, model), undefined);
   }
 });

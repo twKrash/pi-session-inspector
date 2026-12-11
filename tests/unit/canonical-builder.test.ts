@@ -8,16 +8,86 @@ import {
   projectEvidenceHealth,
 } from "../../src/core/canonical.ts";
 import { reduceEntries } from "../../src/core/reduce.ts";
+import { toSessionReport } from "../../src/core/reports.ts";
 import type {
   FoldedAggregateEvidence,
   LiveTimingObservation,
   SkillInvocationObservation,
 } from "../../src/core/evidence.ts";
 import { MAX_FOLDED_COUNT } from "../../src/core/live-counter-fold.ts";
-import type { SubagentSourceEvidence } from "../../src/core/events.ts";
+import type {
+  AgentRun,
+  SubagentSourceEvidence,
+} from "../../src/core/events.ts";
 import { readSubagentEvidence } from "../../src/integrations/subagents.ts";
 import { canonicalOpaqueDigest } from "../../src/core/opaque-id.ts";
 import { parseSessionJsonl } from "../../src/pi/adapter.ts";
+import { renderJson } from "../../src/ui/json.ts";
+
+test("prices zero-cost claude-bridge foreground subagent runs (ADR 0030)", () => {
+  const parsed = parseSessionJsonl(
+    readFileSync("tests/fixtures/pi/claude-bridge/subagent-runs.jsonl", "utf8"),
+  );
+  const built = buildCanonicalSession({
+    parsed,
+    scope: "tree",
+    leafId: null,
+    evidence: { atomic: [], folded: [] },
+    subagents: readSubagentEvidence(parsed.entries, parsed.id),
+  });
+  if (built.state !== "ready") throw new Error("unreachable");
+  const usageOf = (agent: string) =>
+    built.session.agents.find((run) => run.agent === agent)?.usage;
+  const opus = usageOf("bridge-opus");
+  const expected = (58 * 4 + 20_501 * 20 + 1_116_586 * 0.2 + 57_694 * 5) / 1e6;
+  assert.ok(Math.abs((opus?.cost ?? -1) - expected) < 1e-9);
+  assert.equal(opus?.costProvenance, "catalog-estimate");
+  assert.equal(opus?.totalTokens, 58 + 20_501 + 1_116_586 + 57_694);
+  assert.deepEqual(usageOf("bridge-haiku"), { totalTokens: 20, cost: 0 });
+  const report: {
+    agents?: { agent?: string; usage?: { costProvenance?: string } }[];
+  } = JSON.parse(renderJson(toSessionReport(built.session)));
+  const reported = report.agents?.find((run) => run.agent === "bridge-opus");
+  assert.equal(reported?.usage?.costProvenance, "catalog-estimate");
+});
+
+test("report agent usage keeps cost provenance only beside a cost", () => {
+  // Forged boundary input: the report re-validates what it is handed.
+  const run = (id: string, usage: Record<string, unknown>) =>
+    ({
+      id: `subagent-${id.repeat(64)}`,
+      agent: `run-${id}`,
+      status: "succeeded",
+      confidence: "cooperative",
+      usage,
+      effortCoverage: {
+        duration: "unavailable",
+        generations: "unavailable",
+        tools: "unavailable",
+        errors: "unavailable",
+        usage: "partial",
+        cost: "partial",
+      },
+    }) as unknown as AgentRun;
+  const report = toSessionReport(reduceEntries("provenance-boundary", []), {
+    agents: {
+      state: "supported",
+      runs: [
+        run("a", { cost: 0.5, costProvenance: "catalog-estimate" }),
+        run("b", { totalTokens: 9, costProvenance: "catalog-estimate" }),
+        run("c", { cost: 0.5, costProvenance: "guessed" }),
+      ],
+    },
+  });
+  assert.deepEqual(
+    report.agents.map(({ usage }) => usage),
+    [
+      { cost: 0.5, costProvenance: "catalog-estimate" },
+      { totalTokens: 9 },
+      { cost: 0.5 },
+    ],
+  );
+});
 
 test("audited effort fixture is normalized once before canonical health and usage", () => {
   const parsed = parseSessionJsonl(

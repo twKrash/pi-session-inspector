@@ -541,7 +541,7 @@ Benchmark corpus is fixed seed/versioned. Early CI smoke fails only timeout, cor
 | Integration | v1 handling | Non-claim |
 | --- | --- | --- |
 | Pi core | mandatory replay + live observer | exact provider retry spans |
-| pi-subagents | automatic discovery from persisted tool results and exact `subagent-notify` workflow completion entries: native tool activity plus rich runs from `details.completions[]`/`details.results[]`; validated single-run launches and `bg_wait`/`subagent_wait` terminal completions remain visible from persisted rows, with launch/completion aliases only on exact validated run-ID equality; archive references are followed only from `details.completions[]` after strict validation; a `mode: "single"` completion's lone id-less child contributes its validated usage group to that run; durable child-session replay is permitted only through an audited `subagent-notify` row: its exact session-file locator or, for a workflow child, the one directory the producer keys by the child run id; current-session-only lifecycle enrichment remains limited to an exact referenced v3 `status.json` | timestamp-guessed or inferred async parentage; no manual `--subagents-artifact` input; no path inference beyond that keyed workflow-child directory; lifecycle artifacts never authority for history |
+| pi-subagents | automatic discovery from persisted tool results and exact `subagent-notify` workflow completion entries: native tool activity plus rich runs from `details.completions[]`/`details.results[]`; validated single-run launches and `bg_wait`/`subagent_wait` terminal completions remain visible from persisted rows, with launch/completion aliases only on exact validated run-ID equality; archive references are followed only from `details.completions[]` after strict validation; a `mode: "single"` completion's lone id-less child contributes its validated usage group, and its model when the completion names none, to that run; durable child-session replay is permitted only through an audited `subagent-notify` row: its exact session-file locator or, for a workflow child, the one directory the producer keys by the child run id; current-session-only lifecycle enrichment remains limited to an exact referenced v3 `status.json` | timestamp-guessed or inferred async parentage; no manual `--subagents-artifact` input; no path inference beyond that keyed workflow-child directory; lifecycle artifacts never authority for history |
 | Permission System | public bus counters (`permissions:ready\|ui_prompt\|decision`) folded into durable aggregates; additive hashed `attribution.request` metadata only | internal parser import; no raw producer payload fields; raw request ID never read |
 | RTK | persisted `rtkCompaction` details | rewrite decision/savings not persisted |
 | Context Mode | `ctx_*` use | exact Context Mode savings |
@@ -1076,8 +1076,13 @@ assistant turn or Pi 1.8 `usage` entry has
 four token buckets, and a model in Inspector's claude-bridge price table, its
 per-bucket and total costs are replaced at read time by the API-equivalent
 estimate (tokens × catalog rate, pi-ai tier rule, all cache writes at the
-5-minute rate) and labelled `catalog-estimate`. Other records, including replayed child-session
-turns behind agent-run usage, are unchanged.
+5-minute rate) and labelled `catalog-estimate`; replayed child-session turns are read the same
+way. Agent runs are priced too: a pi-subagents run summary with all four token
+buckets, `cost: 0`, and a `claude-bridge/<id>[:thinking]` model label gets its
+summed buckets priced (tiered models excepted), and in child enrichment a
+persisted run cost of exactly 0 gives way to a positive cost from the replayed
+child file, whose whole cost group then applies. Agent-run usage carries the
+same optional `costProvenance` beside `cost`. Other records are unchanged.
 
 The shared report projection exposes these buckets with independent token and
 cost coverage:

@@ -73,7 +73,7 @@ import {
 } from "./subagent-reconciliation.ts";
 import { canonicalOpaqueDigest } from "./opaque-id.ts";
 import { boundedDescription, secretLikeValue } from "./redact.ts";
-import { combineCostProvenance } from "./cost-provenance.ts";
+import { combineCostProvenance, isCostProvenance } from "./cost-provenance.ts";
 import { readUsage, reduceEntries } from "./reduce.ts";
 import {
   buildRetainedAggregates,
@@ -890,7 +890,12 @@ function selectAgentUsage(
   if (includeTokens && value.totalTokens !== undefined) {
     selected.totalTokens = value.totalTokens;
   }
-  if (includeCost && value.cost !== undefined) selected.cost = value.cost;
+  if (includeCost && value.cost !== undefined) {
+    selected.cost = value.cost;
+    if (value.costProvenance !== undefined) {
+      selected.costProvenance = value.costProvenance;
+    }
+  }
   for (const field of OPTIONAL_TOKEN_FIELDS) {
     const candidate = value[field];
     if (includeTokens && candidate !== undefined) selected[field] = candidate;
@@ -911,6 +916,9 @@ function normalizeAgentUsage(value: unknown): AgentRunUsage | undefined {
   const usage: AgentRunUsage = {
     ...(totalTokens === undefined ? {} : { totalTokens }),
     ...(cost === undefined ? {} : { cost }),
+    ...(cost !== undefined && isCostProvenance(value.costProvenance)
+      ? { costProvenance: value.costProvenance }
+      : {}),
   };
   for (const field of OPTIONAL_TOKEN_FIELDS) {
     const candidate = value[field];

@@ -33,7 +33,7 @@ the deterministic JSON report DTO — over the current session, one historical
 session, the session history, or the global aggregate.
 
 > **Status `1.9.0`:** claude-bridge (Claude Code subscription) turns report an
-> API-equivalent cost estimate instead of $0. Pi 1.8 standalone `usage` entries count once as native
+> API-equivalent cost estimate instead of $0, subagent runs included. Pi 1.8 standalone `usage` entries count once as native
 > usage (they are not model generations, and child usage is still never added to
 > native totals); sessions Pi keeps outside its default session directory, at any
 > path or extension, are tracked and reported; and Inspector never replaces,

@@ -1,4 +1,4 @@
-import type { Usage } from "./events.ts";
+import type { CostProvenance, Usage } from "./events.ts";
 import { roundCost } from "./rounding.ts";
 
 type Amounts = Pick<Usage, "totalTokens" | "cost" | "costProvenance">;
@@ -20,6 +20,12 @@ const hasAmount = (part: Amounts): boolean =>
  * sub-precision cost leaves are outside this associativity guarantee because
  * their rounded aggregate can cross the precision boundary.
  */
+export function isCostProvenance(value: unknown): value is CostProvenance {
+  return (
+    value === "provider" || value === "catalog-estimate" || value === "mixed"
+  );
+}
+
 export function combineCostProvenance(
   left: Amounts,
   right: Amounts,

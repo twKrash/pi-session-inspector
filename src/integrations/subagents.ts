@@ -1,5 +1,9 @@
 import { Buffer } from "node:buffer";
 import { isAbsolute, normalize } from "node:path";
+import {
+  type ClaudeBridgeTokens,
+  estimateClaudeBridgeRunCost,
+} from "../core/claude-bridge-pricing.ts";
 import type {
   AgentFailure,
   AgentRun,
@@ -543,7 +547,7 @@ async function enrichCurrentLifecycle(
     // Preserve latest reported token/cost field across partial publications.
     const persistedUsageByRunId = new Map<
       string,
-      { totalTokens?: number; cost?: number }
+      Pick<AgentRunUsage, "totalTokens" | "cost" | "costProvenance">
     >();
     for (const observation of observations) {
       const runId =
@@ -565,9 +569,12 @@ async function enrichCurrentLifecycle(
       const current = persistedUsageByRunId.get(runId);
       const usage = observation.run.usage;
       if (usage === undefined) continue;
+      // Provenance travels with the cost it qualifies.
+      const costSource = usage.cost === undefined ? current : usage;
       persistedUsageByRunId.set(runId, {
         totalTokens: usage.totalTokens ?? current?.totalTokens,
-        cost: usage.cost ?? current?.cost,
+        cost: costSource?.cost,
+        costProvenance: costSource?.costProvenance,
       });
     }
     const logicalRunIdBySource = new Map(
@@ -632,7 +639,14 @@ async function enrichCurrentLifecycle(
           observation.run.usage?.cost ??
           persistedUsage?.cost ??
           enrichment.usage?.cost;
-        const usage =
+        // Lifecycle `status.json` cost carries no provenance.
+        const costProvenance =
+          observation.run.usage?.cost !== undefined
+            ? observation.run.usage.costProvenance
+            : persistedUsage?.cost !== undefined
+              ? persistedUsage.costProvenance
+              : undefined;
+        const usage: AgentRunUsage | undefined =
           totalTokens === undefined && cost === undefined
             ? undefined
             : {
@@ -641,6 +655,10 @@ async function enrichCurrentLifecycle(
                 ...(totalTokens === undefined ? {} : { totalTokens }),
                 ...(cost === undefined ? {} : { cost }),
               };
+        if (usage !== undefined) {
+          if (costProvenance === undefined) delete usage.costProvenance;
+          else usage.costProvenance = costProvenance;
+        }
         const durationMs =
           observation.run.durationMs ??
           (persistedDuration.has(logicalRunId)
@@ -654,6 +672,7 @@ async function enrichCurrentLifecycle(
           status === observation.run.status &&
           usage?.totalTokens === observation.run.usage?.totalTokens &&
           usage?.cost === observation.run.usage?.cost &&
+          usage?.costProvenance === observation.run.usage?.costProvenance &&
           durationMs === observation.run.durationMs
         )
           return observation;
@@ -1200,7 +1219,7 @@ function isSuppressedAsyncWaitContainer(
  * group. Names, order, position, and parentage never establish this
  * attribution.
  */
-function readSingleCompletionChildUsage(
+function readSingleCompletionChild(
   completion: Readonly<Record<string, unknown>>,
 ): Readonly<Record<string, unknown>> | undefined {
   if (
@@ -1214,9 +1233,7 @@ function readSingleCompletionChildUsage(
   if (child === undefined || Object.hasOwn(child, "runId")) {
     return undefined;
   }
-  return readChildUsage(child.usage) === undefined
-    ? undefined
-    : (child.usage as Readonly<Record<string, unknown>>);
+  return readChildUsage(child.usage) === undefined ? undefined : child;
 }
 
 /** Reads documented `details.results[]`/`details.completions[]` rows. */
@@ -1362,11 +1379,16 @@ function* collectRuns(
       if (!isSuppressedAsyncWaitContainer(isAsyncWait, completion)) {
         // A single-run completion's lone id-less child carries the run's own
         // validated usage; every other completion shape stays unavailable.
-        const singleChildUsage = readSingleCompletionChildUsage(completion);
+        // Its model too, when the completion names none: pricing needs it.
+        const singleChild = readSingleCompletionChild(completion);
         yield* pushRun(
-          singleChildUsage === undefined
+          singleChild === undefined
             ? completion
-            : { ...completion, usage: singleChildUsage },
+            : {
+                ...completion,
+                usage: singleChild.usage,
+                model: completion.model ?? singleChild.model,
+              },
           publication,
           completionId,
           completionSourceIdentity,
@@ -1851,7 +1873,7 @@ function toAgentRun(
   const model = boundedProducerLabel(record.model);
   const thinking = boundedProducerLabel(record.thinking);
   const failure = readAgentFailure(record);
-  const usage = readChildUsage(record.usage);
+  const usage = readChildUsage(record.usage, record.model);
   const effort = effortMode === "enabled" ? readEffort(record) : {};
   const hasTokens = usage?.totalTokens !== undefined;
   const hasCost = usage?.cost !== undefined;
@@ -1961,31 +1983,59 @@ function readPersistedUsage(value: unknown): Usage | undefined {
 /**
  * Reads a child usage group only when it is complete: all four token parts and
  * a numeric cost must be present, and the total is their sum. Partial groups
- * yield no usage rather than a zero-filled row.
+ * yield no usage rather than a zero-filled row. A zero cost under a
+ * claude-bridge `model` label is priced (ADR 0030).
  */
-function readChildUsage(value: unknown): AgentRunUsage | undefined {
+function readChildUsage(
+  value: unknown,
+  model?: unknown,
+): AgentRunUsage | undefined {
   const usage = snapshotRecord(value);
   if (usage === undefined) return undefined;
-  const tokenParts = [
-    usage.input,
-    usage.output,
-    usage.cacheRead,
-    usage.cacheWrite,
-  ];
-  const totalTokens = tokenParts.every(isBoundedTokens)
-    ? tokenParts.reduce((total, part) => total + part, 0)
-    : undefined;
+  const tokens = readChildTokens(usage);
+  const totalTokens =
+    tokens === undefined
+      ? undefined
+      : tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
   const boundedTotalTokens = isBoundedTokens(totalTokens)
     ? totalTokens
     : undefined;
-  const cost = isBoundedCost(usage.cost) ? roundCost(usage.cost) : undefined;
+  const cost = readChildCost(usage.cost, tokens, model);
   if (boundedTotalTokens === undefined && cost === undefined) return undefined;
   return {
     ...(boundedTotalTokens === undefined
       ? {}
       : { totalTokens: boundedTotalTokens }),
-    ...(cost === undefined ? {} : { cost }),
+    ...cost,
   };
+}
+
+function readChildTokens(
+  usage: Readonly<Record<string, unknown>>,
+): ClaudeBridgeTokens | undefined {
+  const { input, output, cacheRead, cacheWrite } = usage;
+  return isBoundedTokens(input) &&
+    isBoundedTokens(output) &&
+    isBoundedTokens(cacheRead) &&
+    isBoundedTokens(cacheWrite)
+    ? { input, output, cacheRead, cacheWrite }
+    : undefined;
+}
+
+function readChildCost(
+  value: unknown,
+  tokens: ClaudeBridgeTokens | undefined,
+  model: unknown,
+): Pick<AgentRunUsage, "cost" | "costProvenance"> | undefined {
+  if (!isBoundedCost(value)) return undefined;
+  const estimate =
+    value === 0 && tokens !== undefined
+      ? estimateClaudeBridgeRunCost(tokens, model)
+      : undefined;
+  // A zero-token run prices to 0 and stays an unlabelled persisted zero.
+  return estimate === undefined || estimate === 0
+    ? { cost: roundCost(value) }
+    : { cost: roundCost(estimate), costProvenance: "catalog-estimate" };
 }
 
 function readCostTotal(value: unknown): number | undefined {

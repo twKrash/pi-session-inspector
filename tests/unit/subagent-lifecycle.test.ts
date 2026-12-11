@@ -375,6 +375,91 @@ test("persisted usage fields win over lifecycle values across completions", asyn
   }
 });
 
+test("a priced single-child completion keeps its estimate label beside a $0 lifecycle (ADR 0030)", async () => {
+  const input = await setup(
+    status({
+      status: "complete",
+      exitCode: 0,
+      tokens: { input: 100, output: 20, total: 126 },
+      totalCost: { costUsd: 0 },
+    }),
+  );
+  const completion = (suffix: string, fields: Record<string, unknown>) =>
+    [
+      {
+        id: `${suffix}-call`,
+        parentId: "launch-result",
+        timestamp: `2026-09-25T10:00:0${suffix === "first" ? "2" : "4"}.000Z`,
+        type: "message",
+        message: {
+          role: "assistant",
+          content: [
+            { type: "toolCall", id: `${suffix}-tool-call`, name: "bg_wait" },
+          ],
+        },
+      },
+      {
+        id: `${suffix}-result`,
+        parentId: `${suffix}-call`,
+        timestamp: `2026-09-25T10:00:0${suffix === "first" ? "3" : "5"}.000Z`,
+        type: "message",
+        message: {
+          role: "toolResult",
+          toolCallId: `${suffix}-tool-call`,
+          toolName: "bg_wait",
+          isError: false,
+          details: {
+            completions: [
+              {
+                runId: producerRunId,
+                mode: "single",
+                agent: "reviewer",
+                state: "complete",
+                success: true,
+                ...fields,
+              },
+            ],
+          },
+        },
+      },
+    ] as unknown as SessionEntry[];
+  input.entries.push(
+    // The model rides on the lone id-less child, not on the completion.
+    ...completion("first", {
+      results: [
+        {
+          agent: "reviewer",
+          model: "claude-bridge/claude-opus-5-5:high",
+          usage: {
+            input: 100,
+            output: 20,
+            cacheRead: 5,
+            cacheWrite: 1,
+            cost: 0,
+          },
+        },
+      ],
+    }),
+    // A later publication without cost must not strip the label.
+    ...completion("later", { results: [] }),
+  );
+  try {
+    const { evidence, run } = await readRun(input);
+    assert.deepEqual(run.usage, {
+      totalTokens: 126,
+      cost: 0.000806,
+      costProvenance: "catalog-estimate",
+    });
+    for (const { run: observed } of evidence.observations) {
+      if (observed.usage?.cost !== undefined) {
+        assert.equal(observed.usage.costProvenance, "catalog-estimate");
+      }
+    }
+  } finally {
+    await input.cleanup();
+  }
+});
+
 test("persisted completion model wins over a later relaunch publication", async () => {
   const input = await setup(
     status({ status: "complete", model: "provider/lifecycle", toolCount: 99 }),

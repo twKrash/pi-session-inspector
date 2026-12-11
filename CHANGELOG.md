@@ -13,8 +13,11 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
   labelled as a catalog estimate (ADR 0030). Totals, breakdowns and daily
   charts include it.
 - Limits: all cache writes are priced at the 5-minute rate, so the estimate can
-  run low; models missing from the price table (such as gated ones) stay at $0;
-  subagent run costs are not estimated.
+  run low; models missing from the price table (such as gated ones) stay at $0.
+- Subagent runs on claude-bridge are priced the same way: from the pi-subagents
+  run summary, or per turn from the child's own session file when Inspector
+  replays it. A run summary for a tiered model (Haiku 5.5), or an async run
+  whose only usage is its lifecycle `status.json`, stays at $0.
 
 ## [1.8.1] - 2026-12-10
 

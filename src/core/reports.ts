@@ -24,6 +24,7 @@ import type {
   CanonicalInventoryObservation,
   CanonicalSession,
 } from "./canonical.ts";
+import { isCostProvenance } from "./cost-provenance.ts";
 import {
   boundedProducerLabel,
   type EvidenceAuthority,
@@ -1255,7 +1256,12 @@ function selectAgentUsage(
   if (includeTokens && value.totalTokens !== undefined) {
     selected.totalTokens = value.totalTokens;
   }
-  if (includeCost && value.cost !== undefined) selected.cost = value.cost;
+  if (includeCost && value.cost !== undefined) {
+    selected.cost = value.cost;
+    if (value.costProvenance !== undefined) {
+      selected.costProvenance = value.costProvenance;
+    }
+  }
   for (const field of OPTIONAL_USAGE_TOKEN_FIELDS) {
     const candidate = value[field];
     if (includeTokens && candidate !== undefined) selected[field] = candidate;
@@ -1277,6 +1283,9 @@ function projectAgentUsage(value: unknown): AgentRunUsage | undefined {
   const projected: AgentRunUsage = {
     ...(totalTokens === undefined ? {} : { totalTokens }),
     ...(cost === undefined ? {} : { cost }),
+    ...(cost !== undefined && isCostProvenance(usage.costProvenance)
+      ? { costProvenance: usage.costProvenance }
+      : {}),
   };
   for (const field of OPTIONAL_USAGE_TOKEN_FIELDS) {
     const candidate = usage[field];
@@ -1302,12 +1311,9 @@ function projectUsage(value: unknown): Usage | undefined {
   ) {
     return undefined;
   }
-  const costProvenance =
-    usage.costProvenance === "provider" ||
-    usage.costProvenance === "catalog-estimate" ||
-    usage.costProvenance === "mixed"
-      ? usage.costProvenance
-      : undefined;
+  const costProvenance = isCostProvenance(usage.costProvenance)
+    ? usage.costProvenance
+    : undefined;
   const projected: Usage = {
     totalTokens: usage.totalTokens,
     cost: usage.cost,
