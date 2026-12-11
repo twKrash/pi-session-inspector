@@ -4,7 +4,7 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 
 ## [Unreleased]
 
-## [1.9.0] - 2026-12-10
+## [1.9.0] - 2026-12-11
 
 ### Added
 
@@ -12,8 +12,6 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
   report an API-equivalent cost estimate from the Anthropic price catalog,
   labelled as a catalog estimate (ADR 0030). Totals, breakdowns and daily
   charts include it.
-- Limits: all cache writes are priced at the 5-minute rate, so the estimate can
-  run low; models missing from the price table (such as gated ones) stay at $0.
 - Subagent runs on claude-bridge are priced the same way: from the pi-subagents
   run summary, or per turn from the child's own session file when Inspector
   replays it. A run summary for a tiered model (Haiku 5.5), or an async run
@@ -21,6 +19,10 @@ All notable changes will follow [Keep a Changelog](https://keepachangelog.com/en
 - The child usage Pi records on a foreground `subagent` tool result is priced
   the same way, so the session total now includes foreground claude-bridge
   subagent cost instead of counting its tokens at $0.
+- Subagent run usage in the JSON report now carries `costProvenance` beside
+  `cost`, so an estimated run cost is labelled like a native one.
+- Limits: all cache writes are priced at the 5-minute rate, so the estimate can
+  run low; models missing from the price table (such as gated ones) stay at $0.
 
 ## [1.8.1] - 2026-12-10
 
