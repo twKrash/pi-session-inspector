@@ -261,6 +261,9 @@ bare positional targets are removed syntax and are rejected with usage, as is
 any invalid combination. The legacy `--subagents-artifact` option is also
 removed: subagent runs are auto-discovered from persisted tool results.
 
+To [compare token prices for a session sample](docs/generation-pricing.md),
+use the per-generation counts in a single JSON export.
+
 Snapshots are created lazily under Pi's agent directory at
 `session-inspector/v1/reports/` when `--output` is omitted. Unsafe/non-portable
 identities use an opaque hashed basename. Generated cache expires after 14 days
